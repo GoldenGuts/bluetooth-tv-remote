@@ -77,11 +77,15 @@ public class SettingsActivity extends Activity {
         ((View) tv.getParent().getParent()).setOnClickListener(v -> new AlertDialog.Builder(this, DIALOG_THEME)
                 .setTitle("TV type")
                 .setSingleChoiceItems(tvs, prefs.getInt(Tuning.TV_TYPE, 0), (d, i) -> {
-                    prefs.edit().putInt(Tuning.TV_TYPE, i).apply();   // RemoteActivity tells the core on resume
+                    prefs.edit().putInt(Tuning.TV_TYPE, i).apply();   // RemoteActivity tells the link on resume
                     tv.setText(tvs[i]);
                     d.dismiss();
                 })
                 .show());
+        bluetoothValue = ui.row("Bluetooth link", "Pair the TV, pair again or forget it, connection log");
+        ((View) bluetoothValue.getParent().getParent()).setOnClickListener(
+                v -> startActivity(new Intent(this, BluetoothActivity.class)));
+        showPaired();
 
         ui.group("Android TV or Kodi box (Wi-Fi)");
         boxAddress = ui.row("Box", "Tap to search your Wi-Fi for the box");
@@ -219,6 +223,24 @@ public class SettingsActivity extends Activity {
     protected void onDestroy() {
         boxSetup.cancel();
         super.onDestroy();
+    }
+
+    // ---- Bluetooth TV ----
+
+    private TextView bluetoothValue;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        showPaired();   // back from the Bluetooth link screen
+    }
+
+    /** "Paired: <name>" lives in the Bluetooth link screen; here the TV's name or "Not paired". */
+    private void showPaired() {
+        if (bluetoothValue == null) return;
+        String name = in.weenja.bttvremote.ble.LinkService.pairedName(this);
+        bluetoothValue.setText(name != null ? name : "Not paired");
+        bluetoothValue.setTextColor(name != null ? Cards.ACCENT : Cards.SUBTEXT);
     }
 
     private void vibrationSheet() {

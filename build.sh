@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds Remote Core and/or the remote app without Gradle. Both use the same key (signature permission).
-# Usage: ./build.sh core|remote|all [install|aab]
-#   install: also installs with adb. Install core FIRST: it defines the permission the remote needs.
-#   aab:     builds core/core.aab and remote/remote.aab for Google Play. Needs BUNDLETOOL (jar path),
+# Builds the remote app without Gradle. It holds the Bluetooth link itself (ble/LinkService).
+# Usage: ./build.sh remote [install|aab]      ("all" is the same as "remote")
+#   install: also installs with adb.
+#   aab:     builds remote/remote.aab for Google Play. Needs BUNDLETOOL (jar path),
 #            UPLOAD_KEYSTORE and UPLOAD_PASSWORD (alias "upload").
-#   With UPLOAD_KEYSTORE set, APKs are signed with the upload key too (GitHub releases).
-# Reinstalling core restarts the Bluetooth link: the TV may need a new pairing. Reinstall remote freely.
+#   With UPLOAD_KEYSTORE set, the APK is signed with the upload key too (GitHub releases).
+# A reinstall restarts the Bluetooth link (a new GATT server): an LG TV then needs a new pairing.
 set -e
 cd "$(dirname "$0")"
 SDK=${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}
@@ -78,8 +78,6 @@ build() {
 }
 
 case "$1" in
-    core) build core "$2" ;;
-    remote) build remote "$2" ;;
-    all) build core "$2"; build remote "$2" ;;
-    *) echo "usage: $0 core|remote|all [install|aab]"; exit 1 ;;
+    remote|all) build remote "$2" ;;
+    *) echo "usage: $0 remote [install|aab]"; exit 1 ;;
 esac

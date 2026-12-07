@@ -1,4 +1,4 @@
-package in.weenja.bttvremote.core;
+package in.weenja.bttvremote.ble;
 
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
@@ -28,7 +28,7 @@ import java.util.UUID;
 
 /**
  * HID over GATT: the phone is a Bluetooth LE keyboard. The GATT server stays open; advertising runs only
- * when the core asks for it (setAdvertising), because it costs battery all day.
+ * when LinkService asks for it (setAdvertising), because it costs battery all day.
  */
 final class BleHid {
 
@@ -48,6 +48,9 @@ final class BleHid {
 
         /** Advertising started (true) or stopped (false). */
         void advertising(boolean on);
+
+        /** A bond changed (BluetoothDevice.BOND_*): BOND_BONDING while the TV pairs with the phone. */
+        void bondState(BluetoothDevice device, int state);
     }
 
     /** send() result when no host is selected. */
@@ -75,6 +78,7 @@ final class BleHid {
     private BluetoothLeAdvertiser advertiser;
     private volatile BluetoothDevice host;
     private volatile String preferred;
+    private volatile String ignored;
     private volatile boolean ready;            // all services are added
     private volatile boolean advertiseWanted;
     private boolean advertiseStarted;          // startAdvertising was called (guarded by this)
@@ -107,7 +111,22 @@ final class BleHid {
         setHost(device);
     }
 
+    /** Closes the link to the host (Forget). A bonded TV may connect again when the phone advertises. */
+    void disconnectHost() throws SecurityException {
+        BluetoothDevice h = host;
+        if (h == null) return;
+        host = null;
+        if (server != null) server.cancelConnection(h);
+        listener.hostChanged(null);
+    }
+
+    /** A forgotten TV: it never becomes the host by itself, even while no host is preferred. */
+    void setIgnored(String address) {
+        ignored = address;
+    }
+
     private boolean mayBeHost(BluetoothDevice device) {
+        if (device.getAddress().equals(ignored)) return false;
         return preferred == null || preferred.equals(device.getAddress());
     }
 
@@ -281,6 +300,7 @@ final class BleHid {
             if (device == null) return;
             listener.log("BLE bond " + device.getAddress() + ": "
                     + (state == BluetoothDevice.BOND_BONDED ? "bonded" : state == BluetoothDevice.BOND_BONDING ? "pairing" : "NONE"));
+            listener.bondState(device, state);
             if (state != BluetoothDevice.BOND_NONE || server == null) return;
             try {
                 server.cancelConnection(device);

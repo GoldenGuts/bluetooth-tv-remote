@@ -1,4 +1,4 @@
-package in.weenja.bttvremote.core;
+package in.weenja.bttvremote.ble;
 
 import android.Manifest;
 import android.app.Notification;
@@ -26,6 +26,7 @@ import android.os.RemoteException;
 import android.os.SystemClock;
 import android.util.Log;
 
+import in.weenja.bttvremote.RemoteActivity;
 import in.weenja.bttvremote.common.Protocol;
 
 import java.text.SimpleDateFormat;
@@ -36,28 +37,43 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Owns the one GATT server of the app. The server must live as long as the process:
- * a second server gets new attribute handles, and the LG TV does not discover them again.
- * Advertising (so the TV can connect) runs only while the remote or this app is on screen, or for a while
- * after a key from another path, and stops when the TV connects. The connected link stays.
+ * The Bluetooth link: owns the one GATT server of the app (a Bluetooth LE keyboard for the TV). The server must
+ * live as long as the process: a second server gets new attribute handles, and the LG TV does not discover them
+ * again. So an app update (a new process) can need a new pairing on an LG TV.
+ *
+ * Advertising (so the TV can connect) runs only while the remote or a pairing screen is open, or for a while
+ * after a key from a shortcut, and stops when the TV connects. The connected link stays.
+ *
+ * The TV that subscribes to the keys is remembered (address, name): it gets the keys, also after a reconnect.
+ * The screens talk to it through CoreClient (Messenger, same process); the service is not exported.
  */
-public class CoreService extends Service {
+public class LinkService extends Service {
 
-    static final String PREFS = "core";
-    static final String KEY_HOST = "host";                 // preferred host address
-    static final String KEY_PAIRED_HANDLE = "pairedHandle"; // HID handle when the host last subscribed
-    static final String KEY_SCREEN_OFF_VOLUME = "screenOffVolume";
+    /** The link's own preferences: Settings → Reset does not touch them, and the boot start has them. */
+    public static final String PREFS = "link";
+    /** Address of the remembered (paired) TV: it gets the keys when more than one device is connected. */
+    public static final String KEY_TV_ADDRESS = "tvAddress";
+    /** Name of the remembered TV, for "Paired: <name>". */
+    public static final String KEY_TV_NAME = "tvName";
+    /** Test feature: the phone volume keys go to the TV while the screen is off. */
+    public static final String KEY_SCREEN_OFF_VOLUME = "screenOffVolume";
+    /** HID handle when the remembered TV last subscribed. Another handle now = the pairing is stale. */
+    static final String KEY_PAIRED_HANDLE = "pairedHandle";
+    /** Address of a TV the person forgot: ignored until it pairs anew (a new bond) or is chosen by hand. */
+    static final String KEY_FORGOTTEN = "forgotten";
     static final String KEY_TV = "tvType";
-    /** Start intent extra: advertise for one window, as after a key (StartActivity). */
+    /** Start intent extras: advertise for one window, as after a key; then send this action or text (shortcuts). */
     static final String EXTRA_WAKE = "wake";
+    static final String EXTRA_ACTION = "action";
+    static final String EXTRA_TEXT = "text";
 
-    private static final String CHANNEL = "core";
+    private static final String CHANNEL = "link";
     private static final int NOTIFICATION = 1;
     private static final long SCREEN_OFF_VOLUME_WINDOW_MS = 10 * 60 * 1000;
 
     /** Lives with the process, not with the service object. Never create a second one. */
     private static BleHid ble;
-    private static CoreService instance;
+    private static LinkService instance;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Messenger> clients = new ArrayList<>();
@@ -71,15 +87,29 @@ public class CoreService extends Service {
     private int hidHandle = -1;
     private long lastActionAt;
 
-    /** CoreActivity is on screen (pairing, test keys): advertise without a time limit. */
-    private static boolean coreScreen;
+    /** A pairing screen is open: advertise without a time limit, and a new TV may replace the remembered one. */
+    private boolean pairScreen;
     private boolean remoteOnScreen;
     /** Ends of the advertising windows (elapsedRealtime): the remote on screen, a key from another path. */
     private long remoteUntil, keyUntil;
     private boolean hadHost;
+    /** A device bonds with the phone right now. */
+    private boolean bonding;
 
-    static CoreService instance() {
+    static LinkService instance() {
         return instance;
+    }
+
+    public static boolean hasPermissions(Context c) {
+        return c.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+                && c.checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Name of the remembered TV, or null when no TV is paired with this app. */
+    public static String pairedName(Context c) {
+        SharedPreferences p = c.getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (!p.contains(KEY_TV_ADDRESS)) return null;
+        return p.getString(KEY_TV_NAME, p.getString(KEY_TV_ADDRESS, null));
     }
 
     @Override
@@ -108,7 +138,13 @@ public class CoreService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         goForeground();
-        if (intent != null && intent.getBooleanExtra(EXTRA_WAKE, false)) wakeLink();
+        if (intent != null) {
+            if (intent.getBooleanExtra(EXTRA_WAKE, false)) wakeLink();
+            int action = intent.getIntExtra(EXTRA_ACTION, 0);
+            if (action != 0) action(action, null);
+            String text = intent.getStringExtra(EXTRA_TEXT);
+            if (text != null && !text.isEmpty()) type(text, null);
+        }
         return START_STICKY;
     }
 
@@ -121,6 +157,7 @@ public class CoreService extends Service {
     public void onDestroy() {
         // The server stays open on purpose (see the class comment). Only the service object goes away.
         main.removeCallbacks(advertiseCheck);
+        main.removeCallbacks(pushLater);
         if (ble != null) ble.setAdvertising(false);   // nothing would stop it later
         unregisterReceiver(systemReceiver);
         volume.release();
@@ -162,7 +199,7 @@ public class CoreService extends Service {
         wake(false);
     }
 
-    /** A key from the remote extends its window; without MSG_ADVERTISE (older remote) it opens a key window. */
+    /** A key from the remote extends its window; without the remote on screen it opens a key window. */
     private void wake(boolean fromRemote) {
         if (ble == null || ble.host() != null) return;
         long end = SystemClock.elapsedRealtime() + Protocol.ADVERTISE_MS;
@@ -171,49 +208,92 @@ public class CoreService extends Service {
         updateAdvertising();
     }
 
-    /** CoreActivity calls it from onResume and onPause. */
-    static void setCoreScreen(boolean on) {
-        coreScreen = on;
-        CoreService s = instance;
-        if (s != null) s.updateAdvertising();
-    }
-
     private void updateAdvertising() {
         main.removeCallbacks(advertiseCheck);
         long now = SystemClock.elapsedRealtime();
         long until = Math.max(remoteUntil, keyUntil);
-        boolean want = ble != null && ble.isStarted() && ble.host() == null && (coreScreen || until > now);
+        boolean want = ble != null && ble.isStarted() && ble.host() == null && (pairScreen || until > now);
         if (want && until > now) main.postDelayed(advertiseCheck, until - now);
         if (ble != null) ble.setAdvertising(want);
         queue.setHold(want);
     }
 
     private final Runnable advertiseCheck = () -> {
-        if (ble != null && ble.host() == null && !coreScreen) {
+        if (ble != null && ble.host() == null && !pairScreen) {
             log("No TV link in " + Protocol.ADVERTISE_MS / 1000 + " s: idle");
         }
         updateAdvertising();
     };
 
+    // ---- the remembered TV ----
+
+    /** Keys go to this connected device, and it becomes the remembered TV. */
     void selectHost(BluetoothDevice device) {
-        prefs.edit().putString(KEY_HOST, device.getAddress()).apply();
-        if (ble != null) ble.select(device);
+        boolean same = device.getAddress().equals(prefs.getString(KEY_TV_ADDRESS, null));
+        SharedPreferences.Editor e = prefs.edit()
+                .putString(KEY_TV_ADDRESS, device.getAddress())
+                .putString(KEY_TV_NAME, name(device))
+                .remove(KEY_FORGOTTEN);
+        if (!same) e.remove(KEY_PAIRED_HANDLE);   // unknown until it subscribes
+        e.apply();
+        log("Keys go to " + name(device));
+        if (ble != null) {
+            ble.setIgnored(null);
+            ble.select(device);
+        }
+        pushStatus();
     }
 
-    List<BluetoothDevice> connectedDevices() {
-        try {
-            return ble != null ? ble.connected() : new ArrayList<>();
-        } catch (SecurityException e) {
-            return new ArrayList<>();
+    /**
+     * Forget the remembered TV. It stays ignored until it pairs anew, so a still-bonded TV that reconnects is not
+     * remembered again at once. To remove it for good, the person also unpairs it in the phone's Bluetooth settings.
+     */
+    void forget() {
+        String old = prefs.getString(KEY_TV_ADDRESS, null);
+        prefs.edit().remove(KEY_TV_ADDRESS).remove(KEY_TV_NAME).remove(KEY_PAIRED_HANDLE)
+                .putString(KEY_FORGOTTEN, old).apply();
+        log("Forgot the TV");
+        if (ble != null) {
+            ble.setPreferred(null);
+            ble.setIgnored(old);
+            try {
+                ble.disconnectHost();
+            } catch (SecurityException ignored) {
+            }
         }
+        updateAdvertising();
+        pushStatus();
+    }
+
+    /**
+     * A device subscribed to the keys: it found the services with the current handles, so it is paired and works.
+     * The first one is remembered as the TV; on a pairing screen a new one replaces it.
+     */
+    private void subscribed(BluetoothDevice device) {
+        String remembered = prefs.getString(KEY_TV_ADDRESS, null);
+        String address = device.getAddress();
+        if (address.equals(prefs.getString(KEY_FORGOTTEN, null))) {
+            log(name(device) + " was forgotten: pair it again (or choose it under Keys go to)");
+        } else if (remembered == null || (pairScreen && !remembered.equals(address))) {
+            prefs.edit().putString(KEY_TV_ADDRESS, address).putString(KEY_TV_NAME, name(device))
+                    .putInt(KEY_PAIRED_HANDLE, hidHandle).apply();
+            log("Paired: " + name(device));
+            if (ble != null) {
+                ble.setPreferred(address);
+                if (!device.equals(ble.host())) ble.select(device);
+            }
+        } else if (remembered.equals(address)) {
+            prefs.edit().putInt(KEY_PAIRED_HANDLE, hidHandle).putString(KEY_TV_NAME, name(device)).apply();
+        }
+        pushStatus();
     }
 
     // ---- state ----
 
     private void startBle() {
         BluetoothAdapter adapter = getSystemService(BluetoothManager.class).getAdapter();
-        if (!hasPermissions()) {
-            log("No Bluetooth permission: open Remote Core");
+        if (!hasPermissions(this)) {
+            log("No Bluetooth permission: allow it in Settings → TV → Bluetooth link");
             return;
         }
         if (adapter == null || !adapter.isEnabled()) {
@@ -224,7 +304,8 @@ public class CoreService extends Service {
             if (ble == null) {
                 ble = new BleHid(getApplicationContext(), Profile.DESCRIPTOR, bleListener);
             }
-            ble.setPreferred(prefs.getString(KEY_HOST, null));
+            ble.setPreferred(prefs.getString(KEY_TV_ADDRESS, null));
+            ble.setIgnored(prefs.getString(KEY_FORGOTTEN, null));
             ble.start();   // a no-op if the server is open
         } catch (SecurityException e) {
             log("BLE: " + e.getMessage());
@@ -233,17 +314,17 @@ public class CoreService extends Service {
         pushStatus();
     }
 
-    /** The listener outlives this service object, so it reaches the service through instance(). */
+    /** The listener outlives this service object, so it reaches the service through instance. */
     private static final BleHid.Listener bleListener = new BleHid.Listener() {
         @Override
         public void log(String line) {
-            CoreService s = instance;
+            LinkService s = instance;
             if (s != null) s.main.post(() -> s.log(line));
         }
 
         @Override
         public void hostChanged(BluetoothDevice host) {
-            CoreService s = instance;
+            LinkService s = instance;
             if (s == null) return;
             s.main.post(() -> {
                 s.log(host != null ? "Host: " + s.name(host) : "Host disconnected");
@@ -264,13 +345,13 @@ public class CoreService extends Service {
 
         @Override
         public void notificationSent() {
-            CoreService s = instance;
+            LinkService s = instance;
             if (s != null) s.queue.notificationSent();
         }
 
         @Override
         public void hidHandle(int handle) {
-            CoreService s = instance;
+            LinkService s = instance;
             if (s == null) return;
             s.main.post(() -> {
                 s.hidHandle = handle;
@@ -283,21 +364,30 @@ public class CoreService extends Service {
 
         @Override
         public void subscribed(BluetoothDevice device) {
-            CoreService s = instance;
-            if (s == null) return;
-            s.main.post(() -> {
-                String preferred = s.prefs.getString(KEY_HOST, null);
-                if (preferred == null || preferred.equals(device.getAddress())) {
-                    s.prefs.edit().putInt(KEY_PAIRED_HANDLE, s.hidHandle).apply();
-                }
-                s.pushStatus();
-            });
+            LinkService s = instance;
+            if (s != null) s.main.post(() -> s.subscribed(device));
         }
 
         @Override
         public void advertising(boolean on) {
-            CoreService s = instance;
+            LinkService s = instance;
             if (s != null) s.main.post(s::pushStatus);
+        }
+
+        @Override
+        public void bondState(BluetoothDevice device, int state) {
+            LinkService s = instance;
+            if (s == null) return;
+            s.main.post(() -> {
+                s.bonding = state == BluetoothDevice.BOND_BONDING;
+                // A forgotten TV that pairs anew is welcome again
+                if (state == BluetoothDevice.BOND_BONDED
+                        && device.getAddress().equals(s.prefs.getString(KEY_FORGOTTEN, null))) {
+                    s.prefs.edit().remove(KEY_FORGOTTEN).apply();
+                    if (ble != null) ble.setIgnored(null);
+                }
+                s.pushStatus();
+            });
         }
     };
 
@@ -313,11 +403,12 @@ public class CoreService extends Service {
 
     String statusLine() {
         int s = state();
-        String host = ble != null && ble.host() != null ? name(ble.host()) : null;
-        return (s == Protocol.STATE_CONNECTED ? "Connected: " + host
-                : s == Protocol.STATE_WAITING ? (isAdvertising() ? "Waiting for the TV" : "Idle: the link starts with the remote")
-                : "Off")
-                + (isStale() ? " (pairing STALE: pair again)" : "");
+        String tv = prefs.getString(KEY_TV_NAME, null);
+        String line = s == Protocol.STATE_CONNECTED ? "Connected: " + hostName()
+                : s == Protocol.STATE_WAITING ? (isAdvertising() ? "Waiting for " + (tv != null ? tv : "the TV")
+                        : "Idle: the link starts with the remote")
+                : hasPermissions(this) ? "Bluetooth is off" : "Bluetooth is not allowed";
+        return line + (isStale() ? " (pairing is stale: pair again)" : "");
     }
 
     /** The phone advertises: the TV can connect now. */
@@ -335,8 +426,9 @@ public class CoreService extends Service {
     }
 
     void pushStatus() {
+        main.removeCallbacks(pushLater);
         int flags = (foreground ? Protocol.FLAG_FOREGROUND : 0) | (isStale() ? Protocol.FLAG_STALE : 0)
-                | (isAdvertising() ? Protocol.FLAG_ADVERTISING : 0);
+                | (isAdvertising() ? Protocol.FLAG_ADVERTISING : 0) | (bonding ? Protocol.FLAG_BONDING : 0);
         BluetoothDevice host = ble != null ? ble.host() : null;
         for (int i = clients.size() - 1; i >= 0; i--) {
             Message m = Message.obtain(null, Protocol.MSG_STATUS, state(), flags);
@@ -354,17 +446,19 @@ public class CoreService extends Service {
             }
         }
         if (foreground) getSystemService(NotificationManager.class).notify(NOTIFICATION, notification());
-        if (statusListener != null) statusListener.run();
     }
 
-    /** CoreActivity listens here (same process). */
-    static Runnable statusListener;
+    /** New log lines reach the open screens a moment later, a few lines at once. */
+    private final Runnable pushLater = this::pushStatus;
 
     void log(String line) {
-        Log.i("TvCore", line);
+        Log.i("TvLink", line);
         if (log.size() == 40) log.removeFirst();
         log.addLast(time.format(new Date()) + " " + line);
-        if (statusListener != null) statusListener.run();
+        if (!clients.isEmpty()) {
+            main.removeCallbacks(pushLater);
+            main.postDelayed(pushLater, 300);
+        }
     }
 
     String name(BluetoothDevice device) {
@@ -376,16 +470,21 @@ public class CoreService extends Service {
         }
     }
 
-    boolean hasPermissions() {
-        return checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
-                && checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED;
+    private BluetoothDevice connectedDevice(String address) {
+        if (ble == null || address == null) return null;
+        try {
+            for (BluetoothDevice d : ble.connected()) if (d.getAddress().equals(address)) return d;
+        } catch (SecurityException ignored) {
+        }
+        return null;
     }
 
     // ---- foreground ----
 
     private void goForeground() {
         if (foreground) return;
-        if (!hasPermissions()) {
+        if (!hasPermissions(this)) {
+            // Callers check the permissions first: a connectedDevice service may not run in the foreground without them.
             log("Cannot run in the foreground without Bluetooth permission");
             stopSelf();
             return;
@@ -403,11 +502,12 @@ public class CoreService extends Service {
     }
 
     private Notification notification() {
-        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, CoreActivity.class),
+        PendingIntent open = PendingIntent.getActivity(this, 0,
+                new Intent(this, RemoteActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                .setContentTitle("Remote Core")
+                .setContentTitle("TV link")
                 .setContentText(statusLine())
                 .setContentIntent(open)
                 .setOngoing(true)
@@ -433,6 +533,7 @@ public class CoreService extends Service {
                     }
                     queue.clear();
                     hadHost = false;
+                    bonding = false;
                     updateAdvertising();
                     pushStatus();
                 }
@@ -448,7 +549,7 @@ public class CoreService extends Service {
         }
     };
 
-    // ---- messages from TV Remote ----
+    // ---- messages from the screens ----
 
     private final Messenger messenger = new Messenger(new Handler(Looper.getMainLooper()) {
         @Override
@@ -467,6 +568,18 @@ public class CoreService extends Service {
                     remoteOnScreen = msg.arg1 == 1;
                     remoteUntil = remoteOnScreen ? SystemClock.elapsedRealtime() + Protocol.ADVERTISE_MS : 0;
                     updateAdvertising();
+                    break;
+                case Protocol.MSG_PAIR_SCREEN:
+                    pairScreen = msg.arg1 == 1;
+                    updateAdvertising();
+                    pushStatus();
+                    break;
+                case Protocol.MSG_FORGET:
+                    forget();
+                    break;
+                case Protocol.MSG_SELECT_HOST:
+                    BluetoothDevice device = connectedDevice(msg.getData().getString("address"));
+                    if (device != null) selectHost(device);
                     break;
                 case Protocol.MSG_ACTION:
                     wake(true);

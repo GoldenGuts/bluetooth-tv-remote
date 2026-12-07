@@ -3,10 +3,8 @@ package in.weenja.bttvremote;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.Vibrator;
-import android.provider.Settings;
 import android.view.View;
 import android.widget.TextView;
 import android.window.OnBackInvokedDispatcher;
@@ -18,8 +16,8 @@ import in.weenja.bttvremote.common.Protocol;
  * First start: asks which TV and which box, then shows only the steps for those devices, with a check mark
  * as each one works. Then the short tutorial. Settings and ••• can run it again.
  *
- * LG and other TVs: Bluetooth through Remote Core. Android TV or Google TV sets: Wi-Fi (their Bluetooth
- * accessory list hides a phone). Android TV and Kodi boxes: Wi-Fi.
+ * LG and other TVs: Bluetooth (this app is the TV's Bluetooth keyboard). Android TV or Google TV sets: Wi-Fi (their
+ * Bluetooth accessory list hides a phone). Android TV and Kodi boxes: Wi-Fi.
  */
 public class SetupActivity extends Activity {
 
@@ -36,9 +34,14 @@ public class SetupActivity extends Activity {
     private int tv = -1, box = -1;
 
     // the connect page
-    private TextView coreValue, pairValue, boxValue;
+    private TextView permValue, pairValue, boxValue;
     private String boxResult;
     private boolean boxOk;
+    /** null until the first link status: the check mark vibrates only when the TV connects on this page. */
+    private Boolean wasPaired;
+    /** The Bluetooth step shows the row to uninstall the old app. */
+    private boolean oldCoreRow;
+    private static final int PERMISSION_REQUEST = 1;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -70,17 +73,26 @@ public class SetupActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (bluetoothTv()) {
-            core.onScreen(true);   // the core advertises: the TV can find the phone while this page is open
+        if (page == PAGE_CONNECT && bluetoothTv()) {
+            // Back from the uninstall dialog: the old app's row goes
+            if (oldCoreRow != CoreClient.oldCoreInstalled(this)) show(PAGE_CONNECT);
+            core.pairScreen(true);   // the link advertises: the TV can find the phone while this page is open
             core.bind();
+            core.startCore();
+            updateCore();
         }
-        if (page == PAGE_CONNECT) updateCore();
     }
 
     @Override
     protected void onPause() {
-        core.onScreen(false);
+        core.pairScreen(false);
         super.onPause();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        core.startCore();   // with the permission, the link can start and advertise
+        updateCore();
     }
 
     @Override
@@ -127,8 +139,8 @@ public class SetupActivity extends Activity {
         setContentView(ui.scroll());
         getWindow().setStatusBarColor(Cards.BACKGROUND);
         getWindow().setNavigationBarColor(Cards.BACKGROUND);
+        core.pairScreen(p == PAGE_CONNECT && bluetoothTv());   // advertise only on the Bluetooth step
         if (p == PAGE_CONNECT && bluetoothTv()) {
-            core.onScreen(true);   // the core advertises: the TV can find the phone while this page is open
             core.bind();
             updateCore();
         }
@@ -154,15 +166,26 @@ public class SetupActivity extends Activity {
     private void buildConnect(Cards ui) {
         ui.title("Connect", "Two minutes. Each step gets a check mark when it works.");
         int step = 1;
-        coreValue = pairValue = boxValue = null;
+        permValue = pairValue = boxValue = null;
         if (bluetoothTv()) {
             ui.group(step++ + " · The TV, over Bluetooth");
-            coreValue = ui.row("Install Remote Core", "A small free app that keeps the Bluetooth link");
-            ((View) coreValue.getParent().getParent()).setOnClickListener(v -> installCore());
-            pairValue = ui.row("Pair the TV with this phone", pairSteps());
-            ((View) pairValue.getParent().getParent()).setOnClickListener(v -> core.openCoreApp());
-            ui.link("Not in the TV's list?", "Open Remote Core and keep it open while the TV searches",
-                    core::openCoreApp);
+            oldCoreRow = CoreClient.oldCoreInstalled(this);
+            if (oldCoreRow) {
+                TextView old = ui.row(CoreClient.OLD_CORE_TITLE, CoreClient.OLD_CORE_TEXT);
+                old.setText("Uninstall");
+                old.setTextColor(Cards.DANGER);
+                ((View) old.getParent().getParent()).setOnClickListener(v -> CoreClient.uninstallOldCore(this));
+            }
+            permValue = ui.row("Allow Bluetooth", "The phone acts as the TV's Bluetooth keyboard. Android asks once.");
+            ((View) permValue.getParent().getParent()).setOnClickListener(v -> requestBluetooth());
+            pairValue = ui.row("Pair the TV with this phone", BluetoothActivity.pairSteps(this, tv == TV_LG)
+                    + " Keep this page open while the TV searches.");
+            ((View) pairValue.getParent().getParent()).setOnClickListener(v -> {
+                if (CoreClient.hasPermissions(this)) openBluetoothLink();
+                else requestBluetooth();
+            });
+            ui.link("Paired before, or not in the TV's list?", "Steps to pair again, link state and log",
+                    this::openBluetoothLink);
         }
         if (wifiDevice()) {
             String what = tv == TV_ANDROID ? "The TV" : box == BOX_KODI ? "The Kodi box" : "The box";
@@ -182,48 +205,35 @@ public class SetupActivity extends Activity {
         ui.link("Next: learn 5 gestures", "About a minute. Nothing goes to the TV.", this::next);
     }
 
-    private String pairSteps() {
-        String phone = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
-        if (phone == null || phone.isEmpty()) phone = android.os.Build.MODEL;
-        if (tv == TV_LG) {
-            return "On the TV: Settings → All Settings → General → External Devices → Connect Bluetooth "
-                    + "Controller (2026 TVs: System → Devices). Choose \"" + phone + "\" and accept the number "
-                    + "on the TV and on the phone.";
-        }
-        return "On the TV, open its Bluetooth settings (often Bluetooth devices or Input devices), choose \""
-                + phone + "\" and accept the number on both.";
+    /** Asked here, with the reason on the row, never before the person chose a Bluetooth TV. */
+    private void requestBluetooth() {
+        if (CoreClient.hasPermissions(this)) return;
+        CoreClient.askBluetooth(this, PERMISSION_REQUEST);
     }
 
-    private boolean coreInstalled() {
-        try {
-            getPackageManager().getPackageInfo(Protocol.CORE_PACKAGE, 0);
-            return true;
-        } catch (PackageManager.NameNotFoundException e) {
-            return false;
-        }
+    private void openBluetoothLink() {
+        startActivity(new Intent(this, BluetoothActivity.class)
+                .putExtra(BluetoothActivity.PAIR_AGAIN, (core.flags & Protocol.FLAG_STALE) != 0));
     }
 
+    /** The live state of the Bluetooth step: allowed, waiting for the TV, pairing, connected with its name. */
     private void updateCore() {
-        if (page != PAGE_CONNECT || coreValue == null) return;
-        boolean installed = coreInstalled();
-        coreValue.setText(installed ? "✓" : "Install");
-        if (installed) core.bind();
-        boolean paired = core.state == Protocol.STATE_CONNECTED && (core.flags & Protocol.FLAG_STALE) == 0;
-        pairValue.setText(!installed ? "" : paired ? "✓ Connected" : (core.flags & Protocol.FLAG_STALE) != 0
-                ? "Pair again" : "Waiting");
-    }
-
-    private void installCore() {
-        if (coreInstalled()) {
-            core.openCoreApp();
-            return;
-        }
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=" + Protocol.CORE_PACKAGE)));
-        } catch (RuntimeException e) {
-            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
-                    "https://play.google.com/store/apps/details?id=" + Protocol.CORE_PACKAGE)));
-        }
+        if (page != PAGE_CONNECT || permValue == null) return;
+        boolean allowed = CoreClient.hasPermissions(this);
+        permValue.setText(allowed ? "✓" : "Allow");
+        boolean stale = (core.flags & Protocol.FLAG_STALE) != 0;
+        boolean paired = core.state == Protocol.STATE_CONNECTED && !stale;
+        if (wasPaired != null && paired && !wasPaired) haptics.play(Haptics.Pattern.READY);
+        if (core.state != Protocol.STATE_OFF || core.data.containsKey("log")) wasPaired = paired;
+        String host = core.data.getString("host");
+        String off = CoreClient.offReason(this);
+        pairValue.setText(!allowed ? ""
+                : paired ? "✓ " + (host != null ? host : "Connected")
+                : stale ? "Pair again"
+                : off != null ? off
+                : (core.flags & Protocol.FLAG_BONDING) != 0 ? "Pairing…"
+                : (core.flags & Protocol.FLAG_ADVERTISING) != 0 ? "Waiting…" : "Starting…");
+        pairValue.setTextColor(stale || (allowed && off != null) ? Cards.DANGER : Cards.ACCENT);
     }
 
     private void boxDone(boolean ok, String message) {

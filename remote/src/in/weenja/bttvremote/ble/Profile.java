@@ -1,4 +1,4 @@
-package in.weenja.bttvremote.core;
+package in.weenja.bttvremote.ble;
 
 import in.weenja.bttvremote.common.Protocol;
 
