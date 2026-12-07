@@ -14,7 +14,7 @@ struct PanelView: View {
                 Section {
                     HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("TV Remote").font(.system(size: 26)).foregroundStyle(Theme.text)
+                            Text("Eyes-Free TV").font(.system(size: 26)).foregroundStyle(Theme.text)
                             Text(model.panelHeader)
                                 .font(.system(size: 13))
                                 .foregroundStyle(model.panelConnected ? Theme.accent : Theme.subtext)

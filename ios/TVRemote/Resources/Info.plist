@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>TV Remote</string>
+	<string>Eyes-Free TV</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -13,7 +13,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>$(PRODUCT_NAME)</string>
+	<string>Eyes-Free TV</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -35,11 +35,11 @@
 		<string>_airplay._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>TV Remote sends your gestures and typing to your LG TV, or your Android TV or Kodi box, on your Wi-Fi. It connects to nothing else.</string>
+	<string>Eyes-Free TV sends your gestures and typing to your LG TV, or your Android TV or Kodi box, on your Wi-Fi. It connects to nothing else.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>TV Remote listens only while you use Voice, to type your words in a TV search box.</string>
+	<string>Eyes-Free TV listens only while you use Voice, to type your words in a TV search box.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>TV Remote turns your words into text for TV search boxes. Recognition runs on the iPhone when it can.</string>
+	<string>Eyes-Free TV turns your words into text for TV search boxes. Recognition runs on the iPhone when it can.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

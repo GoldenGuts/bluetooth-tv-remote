@@ -95,7 +95,7 @@ remote/test/run.sh         # gesture engine tests
 
 ## iPhone
 
-`ios/` holds the iPhone app, **Eyes-Free TV Remote** (home screen: TV Remote). It has no Bluetooth link: iOS does
+`ios/` holds the iPhone app, **Eyes-Free TV Remote** (home screen: Eyes-Free TV; "TV Remote" is the name of an Apple app). It has no Bluetooth link: iOS does
 not let an app act as a Bluetooth keyboard. It controls the TV and the box over Wi-Fi instead:
 
 - **LG TV (webOS)**: the TV's own remote-app API (the one LG's ThinQ app uses): a WebSocket on port 3000, or

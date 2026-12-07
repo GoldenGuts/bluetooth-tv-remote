@@ -353,7 +353,7 @@ final class Conn {
         switch error {
         case LinkError.timeout: return "the box does not answer"
         case LinkError.closed: return "the box closed the link"
-        case LinkError.localNetworkDenied: return "allow Local Network for TV Remote in iOS Settings"
+        case LinkError.localNetworkDenied: return "allow Local Network for Eyes-Free TV in iOS Settings"
         case LinkError.message(let m): return m
         case let e as NWError:
             switch e {

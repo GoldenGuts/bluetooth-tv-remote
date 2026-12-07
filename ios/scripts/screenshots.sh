@@ -63,3 +63,15 @@ shot $OUT/3-pairing.png pair
 
 xcrun simctl terminate "$UDID" in.weenja.tvremote 2>/dev/null || true
 xcrun simctl status_bar "$UDID" clear
+
+# App Store Connect refuses PNGs with an alpha channel: flatten the store shots on black.
+python3 - "$OUT" <<'PY' || echo "note: flatten the alpha channel of $OUT/*.png before the upload (needs Pillow)"
+import glob, sys
+from PIL import Image
+for f in glob.glob(sys.argv[1] + "/*.png"):
+    im = Image.open(f)
+    if im.mode != "RGB":
+        bg = Image.new("RGB", im.size, (0, 0, 0))
+        bg.paste(im, mask=im.split()[-1] if im.mode in ("RGBA", "LA") else None)
+        bg.save(f, optimize=True)
+PY

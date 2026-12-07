@@ -11,7 +11,7 @@ struct HelpView: View {
         let hold = Double(Tuning.gestureConfig().menuArmMs) / 1000
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("TV Remote").font(.system(size: 26, weight: .bold)).foregroundStyle(.white)
+                Text("Eyes-Free TV").font(.system(size: 26, weight: .bold)).foregroundStyle(.white)
                 para("Use it without a look. The gesture starts anywhere on the black area.")
                 Button(action: tutorial) {
                     Text("Start the tutorial (learn by doing)")

@@ -17,7 +17,7 @@ asc metadata validate --dir ios/store
 
 | Field | Value |
 |---|---|
-| Name | Eyes-Free TV Remote (home screen: TV Remote) |
+| Name | Eyes-Free TV Remote (home screen: Eyes-Free TV; "TV Remote" is the name of an Apple app) |
 | Bundle ID | in.weenja.tvremote |
 | SKU | TVREMOTE-IOS |
 | Primary category | Utilities |
@@ -60,3 +60,25 @@ camera on the TV, and add the link to the notes.
 
 5. Archive and upload the build from Xcode (Product → Archive → Distribute), or with `xcodebuild archive` and
    `asc builds upload`. Then answer the questions above in App Store Connect and submit for review.
+
+## Done for 1.0.0 (2026-12-07)
+
+- App record: App Store ID `6844047191` (bundle ID `in.weenja.tvremote`, SKU `TVREMOTE-IOS`), created with
+  `asc web apps create`. Home screen name "Eyes-Free TV": "TV Remote" is the name of Apple's own app, and App Store
+  Connect refuses the build with it (ITMS-90129).
+- Signing: manual, with the App Store profile "TVRemote AppStore in.weenja.tvremote" (made with
+  `asc profiles create --profile-type IOS_APP_STORE --certificate J7S7676AP3`). Archive and export:
+
+  ```sh
+  cd ios && xcodegen && cd ..
+  xcodebuild archive -project ios/TVRemote.xcodeproj -scheme TVRemote -configuration Release \
+    -destination 'generic/platform=iOS' -archivePath ios/build/TVRemote-N.xcarchive \
+    CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=iPhone Distribution" \
+    "PROVISIONING_PROFILE_SPECIFIER=TVRemote AppStore in.weenja.tvremote" DEVELOPMENT_TEAM=HRU337872A
+  xcodebuild -exportArchive -archivePath ios/build/TVRemote-N.xcarchive -exportPath ios/build/export-N \
+    -exportOptionsPlist ios/build/ExportOptions-AppStore.plist   # method app-store-connect, manual, that profile
+  asc builds upload --app 6844047191 --ipa "ios/build/export-N/Eyes-Free TV.ipa" --wait
+  ```
+
+- Screenshots must have no alpha channel (`scripts/screenshots.sh` now flattens them).
+- Privacy: Data Not Collected (published with `asc web privacy apply` and `publish`). Age rating: all none (4+).

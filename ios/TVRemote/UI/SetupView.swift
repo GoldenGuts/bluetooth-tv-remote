@@ -305,7 +305,7 @@ struct SetupView: View {
                     Text("Accept the prompt on the TV")
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(Theme.text)
-                    Text("\(name) asks to allow “TV Remote”. Choose Accept with the TV’s own remote.")
+                    Text("\(name) asks to allow this iPhone. Choose Accept with the TV’s own remote.")
                         .font(.system(size: 15))
                         .foregroundStyle(Theme.subtext)
                         .multilineTextAlignment(.center)
