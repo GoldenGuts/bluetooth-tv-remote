@@ -27,10 +27,6 @@ enum Tuning {
     static let hapticsOn = "hapticsOn"
     /// menuSlot0..4 = up, right, down, left, lift: a Key action, 0 = nothing.
     static let menuSlot = "menuSlot"
-    /// The IP address of the box.
-    static let boxHost = "boxHost"
-    /// The IP address of the LG TV.
-    static let tvHost = "tvHost"
     /// With a TV and a box: 0 = keys go to the TV, 1 = to the box.
     static let target = "target"
     /// A thumb-menu choice that is not a key: switch between the TV and the box.
@@ -130,6 +126,28 @@ enum Tuning {
         return Key.name(action)
     }
 
+    static func menuIcon(_ slot: Int) -> String? {
+        actionIcon(menuAction(slot))
+    }
+
+    /// The SF Symbol for a thumb-menu choice. Nil: no icon (Nothing).
+    static func actionIcon(_ action: Int) -> String? {
+        switch action {
+        case Key.home: return "house.fill"
+        case Key.back: return "arrow.uturn.backward"
+        case Key.input: return "cable.connector.horizontal"
+        case Key.settings: return "gearshape.fill"
+        case Key.mute: return "speaker.slash.fill"
+        case Key.playPause: return "playpause.fill"
+        case Key.ok: return "circle.circle"
+        case Key.volumeUp: return "speaker.plus.fill"
+        case Key.volumeDown: return "speaker.minus.fill"
+        case switchTarget: return "arrow.left.arrow.right"
+        case touchpad: return "hand.point.up.left.fill"
+        default: return nil
+        }
+    }
+
     static func put(_ setting: String, _ value: Int) {
         defaults.set(value, forKey: setting)
     }
@@ -149,20 +167,9 @@ enum Tuning {
         }
     }
 
-    static var host: String {
-        get { defaults.string(forKey: boxHost) ?? "" }
-        set { defaults.set(newValue, forKey: boxHost) }
-    }
-
-    static var tv: String {
-        get { defaults.string(forKey: tvHost) ?? "" }
-        set { defaults.set(newValue, forKey: tvHost) }
-    }
-
-    /// All settings back to the defaults. The box address, its pairing and the first-run flags stay.
+    /// All settings back to the defaults. The paired TV and box (Paired), the target and the first-run flags stay.
     static func resetAll() {
-        let keep: Set<String> = [boxHost, tvHost, target, "tutorialSeen", "box.pin", "box.version", "tv.key", "tv.mac",
-                                 "tv.secure"]
+        let keep: Set<String> = [Paired.tvKey, Paired.boxKey, target, "tutorialSeen", "box.pin", "box.version"]
         for key in defaults.dictionaryRepresentation().keys where !keep.contains(key) {
             if key.hasPrefix("g.") || key.hasPrefix(menuSlot) || appKeys.contains(key) { defaults.removeObject(forKey: key) }
         }

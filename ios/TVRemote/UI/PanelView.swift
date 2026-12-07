@@ -77,12 +77,12 @@ struct PanelView: View {
                     ActionRow(title: "Input list", detail: model.hasTV ? "The TV's inputs" : "Android TV boxes with HDMI-CEC") {
                         model.send(Key.input, .input)
                     }
-                    RowText(title: "Power", detail: model.hasTV ? "Touch and hold. Turns the TV on or off"
-                                : "Touch and hold. The box, and the TV with HDMI-CEC", color: Theme.danger)
+                    RowText(title: "Power", detail: model.powerOn ? "Touch and hold to turn \(model.powerTarget) off"
+                                : model.hasTV ? "Tap to turn the TV on" : "The box, and the TV with HDMI-CEC", color: Theme.danger)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
-                        .onTapGesture { model.label("hold to turn off") }
-                        .onLongPressGesture { model.send(Key.power, .home) }
+                        .onTapGesture { model.powerTapped() }   // like the power button on the remote
+                        .onLongPressGesture(minimumDuration: PowerButton.holdSeconds) { model.powerHeld() }
                         .cardRow()
                 }
 
@@ -130,7 +130,7 @@ struct PanelView: View {
     /// What is set up, for the "TV and box" row.
     private var devices: String {
         let tv = model.hasTV ? (model.tvName.isEmpty ? "LG TV" : model.tvName) : nil
-        let box = model.hasBox ? "box " + Tuning.host : nil
+        let box = model.hasBox ? model.boxName : nil
         let both = [tv, box].compactMap { $0 }
         return both.isEmpty ? "Not set up" : both.joined(separator: " · ")
     }

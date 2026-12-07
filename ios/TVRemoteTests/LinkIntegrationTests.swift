@@ -95,8 +95,7 @@ struct LinkIntegrationTests {
 
     /// The LG TV link: the prompt, buttons, text, pointer, power, Wake-on-LAN, and the saved key next time.
     @Test(.enabled(if: mode == "webos")) func tvAgainstMockTV() async throws {
-        TVLink.forget()
-        UserDefaults.standard.removeObject(forKey: "tv.secure")
+        Paired.tv = PairedTV(name: "", host: Self.host)   // paired from the search: no key, no MACs, TLS not known yet
         let tv = TVLink()
         var states: [TVLink.State] = []
         var keyboard: Bool?
@@ -108,8 +107,14 @@ struct LinkIntegrationTests {
         #expect(TVLink.paired)
         #expect(tv.model == "LG OLED65G5PUA")
         #expect(tv.hasPointer)
+        #expect(tv.isOn)
         try await waitForLog("register: prompt on the TV")
         try await waitForLog("prompt accepted")
+        // The record keeps the pairing: key, TLS (the mock has only wss on 3001), the name, and the MAC address
+        try await waitFor("MAC address") { Paired.tv?.macs == ["aa:bb:cc:dd:ee:ff"] }
+        #expect(Paired.tv?.clientKey != nil)
+        #expect(Paired.tv?.secure == true)
+        #expect(Paired.tv?.name == "LG OLED65G5PUA")
 
         let r = Recorder()
         for key in [Key.up, Key.ok, Key.back, Key.settings, Key.input, Key.volumeUp, Key.mute, Key.playPause] {
@@ -136,7 +141,7 @@ struct LinkIntegrationTests {
         try await waitForLog("move 10 -5")
         try await waitForLog("click")
         try await waitForLog("scroll 40")
-        tv.send(Key.power, r.add)
+        tv.powerOff(r.add)
         try await waitForLog("turn off")
 
         tv.stop()
@@ -145,12 +150,31 @@ struct LinkIntegrationTests {
         #expect(tv.wakeOnLan())
         try await waitForLog("wol aa:bb:cc:dd:ee:ff")
 
-        // Next time the TV knows the key: no prompt
+        // Next time the TV knows the key: no prompt. Power on while the link is down: Wake-on-LAN, and a quick reconnect
         let again = TVLink()
+        let before = r.oks.count
         again.start(Self.host)
+        again.powerOn(r.add)
+        try await waitFor("power on result") { r.oks.count == before + 1 }
+        #expect(r.oks.last == true, "the MAC address is known: the magic packet went out")
         try await waitFor("connected again") { again.state == .connected }
         try await waitForLog("register with key")
+        #expect(!again.waking, "the TV answered: no longer waking")
         again.stop()
+
+        // Pair again: the key goes, the prompt comes back; the MAC address stays for Wake-on-LAN
+        TVLink.forget()
+        #expect(!TVLink.paired)
+        #expect(Paired.tv?.macs == ["aa:bb:cc:dd:ee:ff"])
+        let third = TVLink()
+        var prompted = false
+        third.onStatus = { state, _ in if state == .pairing { prompted = true } }
+        third.start(Self.host)
+        try await waitFor("connected after the prompt") { third.state == .connected }
+        #expect(prompted)
+        #expect(TVLink.paired)
+        third.stop()
+        Paired.tv = nil   // the app in this simulator should not look for a TV on 127.0.0.1 later
     }
 
     private func pair() async throws {

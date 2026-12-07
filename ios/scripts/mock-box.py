@@ -8,7 +8,8 @@ Usage: mock-box.py atv2|atv1|kodi|kodi18|webos DIR
   kodi  Kodi JSON-RPC (TCP 9090) and EventServer (UDP 9777)
   kodi18  the same as Kodi 18 (JSON-RPC 10: no Input.ButtonEvent)
   webos an LG TV: SSAP over a TLS WebSocket on 3001 only (like newer firmware), the prompt, the pointer socket,
-        and Wake-on-LAN (UDP 19009 here: port 9 needs root)
+        and Wake-on-LAN (UDP 19009 here: port 9 needs root). MOCK_WEBOS_ACCEPT=<seconds> until the prompt is
+        accepted (default 1; 0 = never)
 
 DIR: the client writes its certificate to DIR/client.der (the box asks for it and checks it, like a real box does
 after pairing). The box writes the pairing code to DIR/code.txt (a real box shows it on the TV) and logs what it
@@ -433,8 +434,11 @@ def webos(conn):
             else:
                 log("register: prompt on the TV")
                 reply({"pairingType": "PROMPT", "returnValue": True})
-                threading.Timer(1.0, lambda: (log("prompt accepted"),
-                                              reply({"client-key": WEBOS_KEY}, "registered"))).start()
+                # MOCK_WEBOS_ACCEPT: seconds until the person accepts the prompt; 0 = never (screenshots of the prompt)
+                accept = float(os.environ.get("MOCK_WEBOS_ACCEPT", "1"))
+                if accept > 0:
+                    threading.Timer(accept, lambda: (log("prompt accepted"),
+                                                     reply({"client-key": WEBOS_KEY}, "registered"))).start()
             continue
         ep = uri.replace("ssap://", "")
         if ep == "system/getSystemInfo":

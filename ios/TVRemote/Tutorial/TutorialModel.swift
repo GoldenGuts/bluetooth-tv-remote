@@ -83,7 +83,8 @@ final class TutorialModel: GestureEngine.Listener, SurfaceInput {
         feedback = surface
         self.demo = demo
         surface.input = self
-        surface.setMenuLabels((0..<4).map(Tuning.menuName), center: Tuning.menuName(4))
+        surface.setMenuLabels((0..<4).map(Tuning.menuName), center: Tuning.menuName(4),
+                              icons: (0..<4).map(Tuning.menuIcon), centerIcon: Tuning.menuIcon(4))
         surface.setHold(menuArmMs: config.menuArmMs, slopMm: config.holdSlopMm, pointsPerMm: mm)
         surface.onResize = { [weak self] size in
             guard let self else { return }

@@ -31,6 +31,15 @@ final class RemoteModel: GestureEngine.Listener, SurfaceInput {
     private(set) var tvState = TVLink.State.off
     private(set) var tvDetail = ""
     private(set) var tvName = ""
+    /// The box link, for the setup page and the target chip.
+    private(set) var boxState = BoxLink.State.off
+    /// The remembered TV and box (Paired), for the screens. Read again on each start and link change.
+    private(set) var pairedTV: PairedTV?
+    private(set) var pairedBox: PairedBox?
+    /// The TV is on (LG: the link works and the screen is on; with no TV, the Android TV box link works).
+    private(set) var powerOn = false
+    /// Wake-on-LAN went out: the power button waits for the TV.
+    private(set) var poweringOn = false
     var panelOpen = false {
         didSet { updateBrightness() }
     }
@@ -83,6 +92,9 @@ final class RemoteModel: GestureEngine.Listener, SurfaceInput {
     @ObservationIgnored private var userBrightness: CGFloat?
     /// True when the box or TV opened the panel and the keyboard: its closing closes them again.
     @ObservationIgnored private var keyboardFromBox = false
+    @ObservationIgnored private var powerOnTimeout: Task<Void, Never>?
+    /// The power button turned the TV off: its link going down is expected, not a problem (gray, not red).
+    @ObservationIgnored private var tvTurnedOff = false
 
     init() {
         engine = GestureEngine(Tuning.gestureConfig(), listener: self)
@@ -124,6 +136,12 @@ final class RemoteModel: GestureEngine.Listener, SurfaceInput {
 
     // MARK: - life cycle
 
+    /// The app as the host of the unit tests: the tests open their own links to the mocks (scripts/test-link.sh), so the
+    /// app does not connect to a TV or box saved by an earlier run.
+    private static let testHost = ProcessInfo.processInfo.environment.keys.contains {
+        $0 == "XCTestConfigurationFilePath" || $0 == "XCTestBundlePath" || $0 == "XCTestSessionIdentifier"
+    }
+
     func resume() {
         resumed = true
         greeted = false
@@ -133,18 +151,23 @@ final class RemoteModel: GestureEngine.Listener, SurfaceInput {
         lastGyro = 0
         applySettings()
         touched()
-        let host = Tuning.host, tvHost = Tuning.tv
-        hasBox = !host.isEmpty
-        hasTV = !tvHost.isEmpty
+        #if DEBUG
+        Shots.prepare()
+        #endif
+        pairedTV = Paired.tv
+        pairedBox = Paired.box
+        hasBox = pairedBox != nil
+        hasTV = pairedTV != nil
         boxIsTarget = boxTarget
-        if hasBox {
+        if let b = pairedBox, !Self.testHost {
             box.setInteractive(boxTarget)
-            box.start(host)   // Android TV needs a pairing, Kodi none: the link finds out
+            box.start(b.host)   // Android TV needs a pairing, Kodi none: the link finds out
         } else {
             box.stop()
         }
-        if hasTV { tv.start(tvHost) } else { tv.stop() }
+        if let t = pairedTV, !Self.testHost { tv.start(t.host) } else { tv.stop() }
         if !hasBox && !hasTV { greet() }   // no link will come up: say so now
+        updatePower()
         showStatus()
         #if DEBUG
         Shots.apply(self)
@@ -172,6 +195,19 @@ final class RemoteModel: GestureEngine.Listener, SurfaceInput {
         box.stop()
         tv.stop()
         if resumed { resume() }
+    }
+
+    /// The remote stops using the TV; its key goes with the record. Pairing again asks on the TV.
+    func forgetTV() {
+        Paired.tv = nil
+        boxChanged()
+    }
+
+    /// The remote stops using the box; an Android TV box then needs its code again.
+    func forgetBox() {
+        Paired.box = nil
+        BoxIdentity.forgetPin()
+        boxChanged()
     }
 
     // MARK: - gestures -> keys
@@ -325,7 +361,7 @@ final class RemoteModel: GestureEngine.Listener, SurfaceInput {
         Tuning.put(Tuning.target, toBox ? 1 : 0)
         boxIsTarget = toBox
         box.setInteractive(toBox)
-        label(toBox ? "→ box" : "→ TV")
+        label("keys → " + (toBox ? boxName : "LG TV"))
         if touchpad && !(toBox ? box.hasPointer : tv.hasPointer) { setTouchpad(false) }
         showStatus()
         haptics.play(targetConnected ? .ready : .noLink)
@@ -333,6 +369,129 @@ final class RemoteModel: GestureEngine.Listener, SurfaceInput {
 
     private var targetConnected: Bool {
         boxTarget ? box.state == .connected : tv.state == .connected
+    }
+
+    // MARK: - the top bar: where keys go, and power
+
+    /// The chip in the top bar: where keys go now.
+    var targetTitle: String {
+        if !hasTV && !hasBox { return "Set up" }
+        return boxIsTarget ? boxName : "LG TV"
+    }
+
+    var boxName: String {
+        if let b = pairedBox, !b.name.isEmpty { return b.name }
+        return box.model.isEmpty ? (pairedBox?.displayName ?? "Box") : box.model
+    }
+
+    /// The chip: with a TV and a box it switches; with only one, it opens the setup for the other.
+    func targetChipTapped() {
+        touched()
+        if hasTV && hasBox {
+            switchTarget(!boxTarget)
+        } else {
+            haptics.play(.tickV)
+            showSetup = true
+        }
+    }
+
+    /// What the power button turns on and off: the TV, or the box when there is no TV (an Android TV set, or CEC).
+    var powerTarget: String { hasTV ? "the TV" : "the box" }
+
+    /// A tap: an on TV only says how to turn it off (a hold); an off one turns on.
+    func powerTapped() {
+        touched()
+        if !hasTV && !hasBox {
+            showSetup = true
+            return
+        }
+        if powerOn {
+            label("hold to turn \(powerTarget) off", force: true)
+            haptics.play(.tickV)
+            return
+        }
+        turnOn()
+    }
+
+    /// The hold on the power button filled its ring: an on TV turns off.
+    func powerHeld() {
+        guard powerOn else {
+            powerTapped()
+            return
+        }
+        label("turning \(powerTarget) off", force: true)
+        if practice {
+            haptics.play(.home)
+            return
+        }
+        let r: BoxLink.Result = { [weak self] ok in
+            guard let self else { return }
+            haptics.play(ok ? .home : .error)
+            if ok && hasTV {
+                tvTurnedOff = true
+                showStatus()
+            }
+            if !ok {
+                feedback?.error()
+                label(hasTV ? "TV: " + (tvProblem() ?? "it did not turn off") : "box: it did not turn off", force: true)
+            }
+        }
+        if hasTV { tv.powerOff(r) } else { box.send(Key.power, r) }
+    }
+
+    private func turnOn() {
+        if practice {
+            label("turning \(powerTarget) on", force: true)
+            haptics.play(.click)
+            return
+        }
+        guard hasTV else {
+            // No TV: the box's power key (an Android TV set, or a box that wakes the TV with HDMI-CEC)
+            if box.isKodi && box.state == .connected {
+                label("Kodi has no power key", force: true)
+                haptics.play(.error)
+                return
+            }
+            label("power", force: true)
+            box.send(Key.power) { [weak self] ok in
+                self?.haptics.play(ok ? .home : .error)
+                if !ok { self?.label("box: " + (self?.box.detail.ifEmpty("not reachable") ?? ""), force: true) }
+            }
+            return
+        }
+        label("turning the TV on…", force: true)
+        poweringOn = true
+        showStatus()
+        tv.powerOn { [weak self] ok in
+            guard let self else { return }
+            if ok {
+                haptics.play(.click)
+            } else {
+                haptics.play(.error)
+                poweringOn = false
+                showStatus()
+                label("TV: no wake-up address yet · turn it on once with its remote", force: true)
+            }
+        }
+        powerOnTimeout?.cancel()
+        powerOnTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(25))
+            guard let self, !Task.isCancelled, poweringOn else { return }
+            poweringOn = false
+            showStatus()
+            if !powerOn { label("the TV did not answer · is \"Turn on via Wi-Fi\" on?", force: true) }
+        }
+    }
+
+    /// The power button shows on or off; a wake-up ends when the TV is on.
+    private func updatePower() {
+        let on = hasTV ? tv.isOn : hasBox && box.state == .connected && !box.isKodi
+        if on != powerOn { powerOn = on }
+        if on { tvTurnedOff = false }
+        if on && poweringOn {
+            poweringOn = false
+            powerOnTimeout?.cancel()
+        }
     }
 
     /// Why the TV link cannot send keys, or nil when it can.
@@ -592,24 +751,39 @@ final class RemoteModel: GestureEngine.Listener, SurfaceInput {
             if !greeted && state != .connecting { greet() }
         }
         lastBoxState = state
+        boxState = state
+        if state == .connected, let host = pairedBox?.host {
+            // Remember what runs on the box now, and its name when the pairing gave none
+            let kodi = box.isKodi, name = box.model
+            Paired.updateBox(host) { b in
+                b.kind = kodi ? .kodi : .androidTV
+                if b.name.isEmpty { b.name = name }
+            }
+            pairedBox = Paired.box
+        }
         if state == .connected && touchpad && boxTarget && !box.hasPointer { setTouchpad(false) }
+        updatePower()
         showStatus()
     }
 
     private func tvStatus(_ state: TVLink.State, _ detail: String) {
         if resumed && !boxTarget {
-            if lastTVState == .connected && state != .connected && state != .off { haptics.play(.lost) }
+            // Turned off with the power button: the link going away is no news
+            if lastTVState == .connected && state != .connected && state != .off && !tvTurnedOff { haptics.play(.lost) }
             if !greeted && state != .connecting { greet() }
         }
         lastTVState = state
         tvState = state
         tvDetail = detail
-        tvName = tv.model
+        pairedTV = Paired.tv   // the link keeps the key, the MAC addresses and the name in the record
+        tvName = pairedTV?.name.ifEmpty(tv.model) ?? tv.model
         if state != .connected && touchpad && !boxTarget { setTouchpad(false) }
+        updatePower()
         showStatus()
     }
 
-    /// The dot, the status line and the panel header show the link of the current target.
+    /// The dot, the status line and the panel header show the link of the current target. The chip above the line
+    /// names the target, so the line says only how its link is.
     func showStatus() {
         let connected = targetConnected
         var line: String
@@ -618,30 +792,33 @@ final class RemoteModel: GestureEngine.Listener, SurfaceInput {
         let red = Color(red: 220 / 255, green: 60 / 255, blue: 50 / 255)
         if !hasBox && !hasTV {
             dotColor = .gray
-            line = "no TV or box set up · ••• → Settings"
+            line = "no TV or box set up"
             panelHeader = "No TV or box set up"
         } else if !boxTarget {
             let state = tv.state
-            let name = tv.model.isEmpty ? "TV" : tv.model
-            dotColor = connected ? (tv.standby ? .gray : green) : state == .connecting || state == .pairing ? orange
-                : state == .off ? .gray : red
-            line = connected ? name + " · Wi-Fi · " + (tv.standby ? "standby" : "connected")
-                : state == .pairing ? "TV · press OK on the TV"
-                : state == .connecting ? "TV · connecting"
-                : state == .off ? "TV · not connected"
-                : "TV · " + tv.detail
+            let name = tvName.isEmpty ? "TV" : tvName
+            let off = tvTurnedOff && !poweringOn
+            dotColor = connected ? (tv.standby ? .gray : green) : poweringOn ? orange : off ? .gray
+                : state == .connecting || state == .pairing ? orange : state == .off ? .gray : red
+            line = connected ? (tv.standby ? "standby · tap ⏻ to turn on" : "connected · Wi-Fi")
+                : poweringOn ? "turning on…"
+                : off ? "off · tap ⏻ to turn on"
+                : state == .pairing ? "press OK on the TV"
+                : state == .connecting ? "connecting…"
+                : state == .off ? "not connected"
+                : tv.detail
             panelHeader = connected ? "Connected to \(name) (Wi-Fi)"
                 : state == .pairing ? "Press OK on the TV to allow this iPhone"
                 : state == .connecting ? "Connecting to the TV"
                 : "TV: " + (tv.detail.isEmpty ? "not connected" : tv.detail)
         } else {
             let state = box.state
-            let name = box.model.isEmpty ? "box" : box.model
+            let name = boxName
             dotColor = connected ? green : state == .connecting ? orange : state == .off ? .gray : red
-            line = connected ? name + " · Wi-Fi · connected"
-                : state == .connecting ? "box · connecting"
-                : state == .off ? "box · not connected"
-                : "box · " + box.detail
+            line = connected ? "connected · Wi-Fi"
+                : state == .connecting ? "connecting…"
+                : state == .off ? "not connected"
+                : box.detail
             panelHeader = connected ? "Connected to \(name) (Wi-Fi)"
                 : state == .connecting ? "Connecting to the box"
                 : "Box: " + (box.detail.isEmpty ? "not connected" : box.detail)
@@ -705,7 +882,8 @@ final class RemoteModel: GestureEngine.Listener, SurfaceInput {
         engine.setConfig(config)
         feedback?.setHold(menuArmMs: config.menuArmMs, slopMm: config.holdSlopMm, pointsPerMm: mm)
         haptics.strength = Tuning.app(Tuning.hapticsOn) == 0 ? 0 : Float(Tuning.app(Tuning.hapticStrength)) / 100
-        feedback?.setMenuLabels((0..<4).map(Tuning.menuName), center: Tuning.menuName(4))
+        feedback?.setMenuLabels((0..<4).map(Tuning.menuName), center: Tuning.menuName(4),
+                                icons: (0..<4).map(Tuning.menuIcon), centerIcon: Tuning.menuIcon(4))
         feedback?.setQuiet(Tuning.app(Tuning.animations) == 0)
         hintVisible = Tuning.app(Tuning.hints) == 1
         if !touchpad { hint = hintText() }
@@ -736,8 +914,9 @@ final class RemoteModel: GestureEngine.Listener, SurfaceInput {
         }
     }
 
-    func label(_ text: String) {
-        if Tuning.app(Tuning.showLabels) == 0 && !practice && calibrationLeft == 0 { return }
+    /// A short line near the bottom. force: shown even with Action names off (answers to a button, not a gesture).
+    func label(_ text: String, force: Bool = false) {
+        if Tuning.app(Tuning.showLabels) == 0 && !practice && calibrationLeft == 0 && !force { return }
         labelText = text
         labelBig = practice || calibrationLeft > 0
         clearLabel?.cancel()
