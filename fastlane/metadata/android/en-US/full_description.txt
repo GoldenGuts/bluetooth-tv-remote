@@ -1,13 +1,14 @@
 Control your TV with your phone without looking at it.
 
-IMPORTANT: install both apps. This app is the remote. The free companion app "Bluetooth TV Remote Core" keeps the Bluetooth link to your TV. Install Remote Core first, then this app.
-
-The phone connects to the TV as a Bluetooth keyboard, so the TV does not need Wi-Fi or an app.
+The phone connects to the TV as a Bluetooth keyboard, so the TV does not need Wi-Fi or an app. An LG TV can also connect over Wi-Fi, and then the phone can turn it on too.
 
 • Swipe anywhere for the arrows: one swipe = one step, with a tick
 • Tap for OK; tap with two fingers or swipe in from the edge for Back
-• Hold, then slide for Home, Input, Mute or Settings; lift for Play/Pause
+• Hold, then slide for Home, Input, Mute or Settings; lift for Play/Pause. While you hold, the choices show as large labels with icons
 • Hold, then twist your wrist to seek
+• A power button: tap to turn the TV on, hold to turn it off
+• A TV ↔ box switch at the top shows where your keys go
+• Pairs once and remembers your TV and box
 • A different vibration for each action
 • Volume keys control the TV, or your soundbar through HDMI-CEC
 • Optional: an Android TV or Kodi box over Wi-Fi, with the same gestures
@@ -15,7 +16,7 @@ The phone connects to the TV as a Bluetooth keyboard, so the TV does not need Wi
 • Works over the lock screen and on the Galaxy Flip cover screen
 • Interactive tutorial and adjustable gestures
 
-Why two apps: the TV remembers the pairing. Remote Core rarely changes, so updates of this app never break your pairing.
+One app does it all. If you used the older companion app "Remote Core", the app asks you to uninstall it and to pair the TV once more.
 
 Tested with an LG webOS TV, a soundbar, and a box with Android TV and Kodi (CoreELEC). TVs with Android TV, Google TV or Fire TV are supported but not tested yet.
 

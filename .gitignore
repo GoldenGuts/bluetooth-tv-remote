@@ -11,3 +11,6 @@ out/
 ios/*.xcodeproj/
 ios/build/
 ios/Signing.xcconfig
+
+# Claude Code agent worktrees
+.claude/worktrees/
