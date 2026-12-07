@@ -41,6 +41,8 @@ import in.weenja.bttvremote.Haptics.Pattern;
 import in.weenja.bttvremote.box.BoxLink;
 import in.weenja.bttvremote.gesture.GestureConfig;
 import in.weenja.bttvremote.gesture.GestureEngine;
+import in.weenja.bttvremote.tv.LgLink;
+import in.weenja.bttvremote.tv.LgSetup;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -65,6 +67,8 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
     private Haptics haptics;
     private CoreClient core;
     private BoxLink box;
+    /** The LG TV over Wi-Fi (Tuning.TV_LINK = LINK_LG_WIFI): then every TV key goes here, not to Bluetooth. */
+    private LgLink lg;
     private SensorManager sensors;
     private PowerManager.WakeLock pocketGuard;
 
@@ -92,6 +96,7 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
     private boolean greeted;
     private int lastState = -1;
     private int lastBoxState = -1;
+    private int lastLgState = -1;
     private int turns;
 
     // thumb bias calibration: raw swipe start and angles
@@ -119,6 +124,17 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
                 boxKeyboard(open, text);
             }
         });
+        lg = new LgLink(LgSetup.dir(this), main::post, new LgLink.Listener() {
+            @Override
+            public void status(int state, String detail) {
+                lgStatus(state);
+            }
+
+            @Override
+            public void keyboard(boolean open) {
+                lgKeyboard(open);
+            }
+        });
         sensors = getSystemService(SensorManager.class);
         PowerManager pm = getSystemService(PowerManager.class);
         if (pm.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
@@ -142,11 +158,18 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         resumed = true;
         greeted = false;
         core.setTv(prefs.getInt(Tuning.TV_TYPE, Protocol.TV_LG));
-        core.onScreen(true);   // before bind: a new connection sends it too
-        // The link lives in this app and binding asks nothing: without Bluetooth permission it stays off until the
-        // setup's Bluetooth step or the Bluetooth link screen explains and asks.
-        core.bind();
-        core.startCore();
+        // The Bluetooth link runs only when the TV takes its keys over Bluetooth (not for an LG or Android TV over Wi-Fi).
+        boolean bluetooth = in.weenja.bttvremote.ble.LinkService.wanted(this);
+        core.onScreen(bluetooth);   // before bind: a new connection sends it too
+        if (bluetooth) {
+            // The link lives in this app and binding asks nothing: without Bluetooth permission it stays off until the
+            // setup's Bluetooth step or the Bluetooth link screen explains and asks.
+            core.bind();
+            core.startCore();
+        } else {
+            core.unbind();
+            stopService(new Intent(this, in.weenja.bttvremote.ble.LinkService.class));   // no notification, no adverts
+        }
         boolean setupPending = !prefs.getBoolean(Tuning.SETUP_DONE, false) && !prefs.getBoolean("tutorialSeen", false);
         if (!setupPending) linkNotice();
         Sensor gravity = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY);
@@ -164,12 +187,16 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         boolean boxReady = !host.isEmpty();   // Android TV needs a pairing, Kodi none: the link finds out
         if (boxReady) box.start(host);
         else box.stop();
-        if (boxTarget() && !boxReady) greet();   // no link will come up: say so now
+        // The LG TV over Wi-Fi: its own link, like the box (the pairing is in files/lg, the address in TV_HOST)
+        String tvHost = prefs.getString(Tuning.TV_HOST, "");
+        if (lgWifi() && !tvHost.isEmpty()) lg.start(tvHost);
+        else lg.stop();
+        if ((boxTarget() && !boxReady) || (lgTarget() && tvHost.isEmpty())) greet();   // no link will come up: say so now
         if (targetSwitch != null) targetSwitch.setChecked(boxTarget());
         updateInteractive();
         showStatus();
-        // With a status already known (core stays bound), greet at once. The box greets when its link is up.
-        if (!boxTarget() && (core.state != Protocol.STATE_OFF || core.data.containsKey("log"))) greet();
+        // With a status already known (core stays bound), greet at once. The box and the LG TV greet when their link is up.
+        if (!boxTarget() && !lgWifi() && (core.state != Protocol.STATE_OFF || core.data.containsKey("log"))) greet();
     }
 
     @Override
@@ -183,6 +210,7 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         main.removeCallbacks(screenTimeout);
         if (touchpad) setTouchpad(false);
         box.stop();
+        lg.stop();
         super.onPause();
     }
 
@@ -323,6 +351,20 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         return Tuning.app(prefs, Tuning.TV_WIFI) == 1;
     }
 
+    /**
+     * The LG TV is reached over Wi-Fi, its own remote API (Settings → TV link): every key for the TV goes to LgLink,
+     * none to Bluetooth. Only for an LG TV; an Android TV set over Wi-Fi (TV_WIFI) uses the box link.
+     */
+    private boolean lgWifi() {
+        return Tuning.app(prefs, Tuning.TV_LINK) == Tuning.LINK_LG_WIFI && !tvOverWifi()
+                && prefs.getInt(Tuning.TV_TYPE, Protocol.TV_LG) == Protocol.TV_LG;
+    }
+
+    /** Keys go to the TV, and the TV is the LG TV over Wi-Fi. */
+    private boolean lgTarget() {
+        return !boxTarget() && lgWifi();
+    }
+
     private static boolean volumeKey(int action) {
         return action == Protocol.VOLUME_UP || action == Protocol.VOLUME_DOWN || action == Protocol.MUTE;
     }
@@ -341,7 +383,50 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
 
     private void deliver(int action, CoreClient.Result result) {
         if (toBox(action)) box.send(action, result::done);
+        else if (lgWifi()) lg.send(action, result::done);   // POWER: off when on, else Wake-on-LAN
         else core.send(action, result);
+    }
+
+    /**
+     * Turns the TV on or off over the link the TV uses. LG over Wi-Fi: on = Wake-on-LAN (needs "Turn on via Wi-Fi" on
+     * the TV and the MAC address from the pairing), off = ssap://system/turnOff. Bluetooth: the power key (a TV that
+     * is off has no Bluetooth link, so in practice only off). Android TV set over Wi-Fi: its power key (a toggle).
+     */
+    private void powerTv(boolean on) {
+        label(on ? "power on" : "power off");
+        if (practice) {
+            haptics.play(Pattern.HOME);
+            return;
+        }
+        CoreClient.Result done = ok -> {
+            haptics.play(ok ? Pattern.HOME : Pattern.ERROR);
+            if (ok) return;
+            feedback.error();
+            if (on && lgWifi()) {
+                label(LgLink.savedMacs(LgSetup.dir(this)).isEmpty()
+                        ? "TV: no MAC address yet · pair again with the TV on"
+                        : "TV: no address · Settings → TV → LG TV over Wi-Fi");
+            } else if (tvProblem() != null) {
+                label("TV: " + tvProblem());
+            } else {
+                label("power did not go out");
+            }
+        };
+        if (tvOverWifi()) {
+            box.send(Protocol.POWER, done::done);
+        } else if (lgWifi()) {
+            if (on) done.done(lg.wake());
+            else lg.turnOff(done::done);
+        } else {
+            core.send(Protocol.POWER, done);
+        }
+    }
+
+    /** Best guess whether the TV is on: its link is up (and, for LG over Wi-Fi, it is not in standby). */
+    private boolean tvOn() {
+        if (tvOverWifi()) return box.state == BoxLink.CONNECTED;
+        if (lgWifi()) return lg.isConnected() && !lg.standby();
+        return core.state == Protocol.STATE_CONNECTED;
     }
 
     /** The vibration tells the link state of the new target: ready or no link. */
@@ -396,8 +481,32 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         }
     }
 
+    /** The LG TV's text field took focus: like a box keyboard, with the phone keyboard (the TV does not tell the text). */
+    private void lgKeyboard(boolean open) {
+        if (!lgTarget() || !resumed || textField == null) return;
+        android.view.inputmethod.InputMethodManager imm = getSystemService(android.view.inputmethod.InputMethodManager.class);
+        if (open) {
+            if (!panelOpen) {
+                setFieldQuietly("");
+                keyboardFromBox = true;   // its closing closes the panel again
+                setPanelOpen(true);
+            }
+            panel.post(() -> panel.smoothScrollTo(0, 0));
+            textField.requestFocus();
+            textField.postDelayed(() -> imm.showSoftInput(textField, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT), 120);
+            haptics.play(Pattern.MENU);
+        } else if (keyboardFromBox) {
+            keyboardFromBox = false;
+            imm.hideSoftInputFromWindow(textField.getWindowToken(), 0);
+            textField.clearFocus();
+            setFieldQuietly("");
+            setPanelOpen(false);
+        }
+    }
+
     private boolean targetConnected() {
         if (boxTarget()) return box.state == BoxLink.CONNECTED;
+        if (lgWifi()) return lg.isConnected();
         return core.state == Protocol.STATE_CONNECTED && (core.flags & Protocol.FLAG_STALE) == 0;
     }
 
@@ -646,15 +755,16 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
     // ---- core status ----
 
     private void coreStatus(int state, int flags, Bundle data) {
-        if (!boxTarget() && lastState == Protocol.STATE_CONNECTED && state != Protocol.STATE_CONNECTED && resumed) {
+        boolean btTarget = !boxTarget() && !lgWifi();   // keys go to the TV over Bluetooth
+        if (btTarget && lastState == Protocol.STATE_CONNECTED && state != Protocol.STATE_CONNECTED && resumed) {
             haptics.play(Pattern.LOST);
         }
         // The TV connects a moment after the remote opens (the link advertises only then): say when it is ready
-        boolean nowReady = greeted && resumed && !boxTarget() && lastState == Protocol.STATE_WAITING
+        boolean nowReady = greeted && resumed && btTarget && lastState == Protocol.STATE_WAITING
                 && state == Protocol.STATE_CONNECTED;
         lastState = state;
         if (nowReady) greet();
-        if (resumed && !greeted && !boxTarget()) greet();
+        if (resumed && !greeted && btTarget) greet();
         showStatus();
     }
 
@@ -666,6 +776,19 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
             if (!greeted && state != BoxLink.CONNECTING) greet();
         }
         lastBoxState = state;
+        showStatus();
+    }
+
+    private void lgStatus(int state) {
+        if (lgTarget() && resumed) {
+            if (lastLgState == LgLink.CONNECTED && state != LgLink.CONNECTED && state != LgLink.OFF) {
+                haptics.play(Pattern.LOST);
+            }
+            // The first state after the screen comes on, and a TV that comes up later (turned on): say so
+            if (!greeted && state != LgLink.CONNECTING) greet();
+            else if (greeted && state == LgLink.CONNECTED && lastLgState != LgLink.CONNECTED) greet();
+        }
+        lastLgState = state;
         showStatus();
     }
 
@@ -688,6 +811,25 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
             // Input and power (and maybe volume) still need the TV link: say when it is down
             String tv = tvProblem();
             if (tv != null) line += toBox(Protocol.VOLUME_UP) ? "\nvolume via box · TV link: " + tv : "\nTV volume: " + tv;
+        } else if (lgWifi()) {
+            int state = lg.state;
+            String name = lg.model.isEmpty() ? "LG TV" : lg.model;
+            boolean noTv = prefs.getString(Tuning.TV_HOST, "").isEmpty();
+            boolean standby = lg.standby();
+            color = connected ? Color.rgb(40, 200, 80)
+                    : state == LgLink.CONNECTING || state == LgLink.PAIRING ? Color.rgb(230, 170, 40)
+                    : state == LgLink.OFF ? Color.GRAY : Color.rgb(220, 60, 50);
+            line = noTv ? "LG TV not paired · Settings → TV"
+                    : connected ? name + " · Wi-Fi · " + (standby ? "standby · power turns it on" : "connected")
+                    : state == LgLink.PAIRING ? "TV · press OK on the TV remote to allow this phone"
+                    : state == LgLink.CONNECTING ? "TV · connecting over Wi-Fi"
+                    : state == LgLink.OFF ? "TV · not connected"
+                    : "TV · " + lg.detail;
+            header = noTv ? "No LG TV paired · Settings → TV → LG TV over Wi-Fi"
+                    : connected ? "Connected to " + name + " (Wi-Fi)" + (standby ? " · standby" : "")
+                    : state == LgLink.PAIRING ? "Accept the prompt on the TV"
+                    : state == LgLink.CONNECTING ? "Connecting to the TV over Wi-Fi"
+                    : "TV: " + (lg.detail.isEmpty() ? "not connected" : lg.detail);
         } else {
             int state = core.state;
             boolean stale = (core.flags & Protocol.FLAG_STALE) != 0;
@@ -716,8 +858,15 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         panelStatus.setTextColor(connected ? Cards.ACCENT : Cards.SUBTEXT);
     }
 
-    /** Why the Bluetooth link to the TV cannot send keys, or null when it can. */
+    /** Why the link to the TV (Bluetooth, or LG over Wi-Fi) cannot send keys, or null when it can. */
     private String tvProblem() {
+        if (lgWifi()) {
+            if (prefs.getString(Tuning.TV_HOST, "").isEmpty()) return "no LG TV paired · Settings → TV";
+            if (lg.isConnected()) return null;
+            if (lg.state == LgLink.PAIRING) return "accept the prompt on the TV";
+            if (lg.state == LgLink.CONNECTING) return "connecting over Wi-Fi";
+            return lg.detail.isEmpty() ? "no Wi-Fi link to the TV" : lg.detail;
+        }
         if ((core.flags & Protocol.FLAG_STALE) != 0) return "pairing is stale · pair the TV again";
         if (core.state == Protocol.STATE_WAITING) return core.pairedName() == null ? "TV not paired" : "no Bluetooth link to the TV";
         if (core.state != Protocol.STATE_CONNECTED) {
@@ -1010,6 +1159,7 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
             if (!ok) haptics.play(Pattern.ERROR);
         };
         if (boxTarget()) box.text(text, r::done);
+        else if (lgWifi()) lg.text(text, r::done);   // the TV's IME: any character
         else core.text(text, r);
     }
 
@@ -1021,12 +1171,17 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
             box.delete(n, r::done);
             return;
         }
+        if (lgWifi()) {
+            lg.delete(n, r::done);
+            return;
+        }
         for (int i = 0; i < n; i++) core.key(1, new byte[]{0, 0, 0x2A, 0, 0, 0, 0, 0}, r);
     }
 
     private void sendEnter() {
         CoreClient.Result r = ok -> haptics.play(ok ? Pattern.CLICK : Pattern.ERROR);
         if (boxTarget()) box.key(BoxLink.KEY_ENTER, r::done);
+        else if (lgWifi()) lg.enter(r::done);
         else core.key(1, new byte[]{0, 0, 0x28, 0, 0, 0, 0, 0}, r);
         setFieldQuietly("");
     }
@@ -1265,7 +1420,7 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
                     .show();
             return;
         }
-        if (tvOverWifi() || core.pairedName() != null || !CoreClient.pairNoticeDue(this)) return;
+        if (tvOverWifi() || lgWifi() || core.pairedName() != null || !CoreClient.pairNoticeDue(this)) return;
         boolean moved = CoreClient.movedFromCore(this);
         linkDialog = new AlertDialog.Builder(this, Cards.DIALOG_THEME)
                 .setTitle(moved ? "Pair the TV once more" : "Pair the TV")
@@ -1308,17 +1463,5 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         String name = box.model;
         if (name.isEmpty()) return "Box";
         return name.startsWith("Kodi") ? "Kodi" : name;
-    }
-
-    // ---- power: STUBS. The LG Wi-Fi link work brings the real bodies; take theirs in the merge. ----
-
-    /** STUB: turns the TV on or off. For now it only sends the power key (a toggle) over the TV link. */
-    private void powerTv(boolean on) {
-        send(Protocol.POWER, Pattern.HOME);
-    }
-
-    /** STUB: whether the TV is on, as far as the app knows. For now: the Bluetooth link is up. */
-    private boolean tvOn() {
-        return core.isConnected();
     }
 }

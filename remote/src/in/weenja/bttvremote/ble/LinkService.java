@@ -105,6 +105,16 @@ public class LinkService extends Service {
                 && c.checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) == PackageManager.PERMISSION_GRANTED;
     }
 
+    /**
+     * The TV takes its keys over Bluetooth, so the link should run. False for an Android TV set over Wi-Fi and for an
+     * LG TV over Wi-Fi. Reads the remote's own prefs ("remote": Tuning.TV_WIFI, TV_LINK, TV_TYPE; keep in step).
+     */
+    public static boolean wanted(Context c) {
+        SharedPreferences p = c.getSharedPreferences("remote", MODE_PRIVATE);
+        if (p.getInt("tvWifi", 0) == 1) return false;
+        return !(p.getInt("tvLink", 0) == 1 && p.getInt("tvType", Protocol.TV_LG) == Protocol.TV_LG);
+    }
+
     /** Name of the remembered TV, or null when no TV is paired with this app. */
     public static String pairedName(Context c) {
         SharedPreferences p = c.getSharedPreferences(PREFS, MODE_PRIVATE);

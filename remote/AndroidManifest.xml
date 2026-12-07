@@ -23,6 +23,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- The system uninstall dialog for the old companion app (CoreClient.uninstallOldCore). -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- Finding an LG TV on the Wi-Fi (SSDP multicast). -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <queries>
         <!-- The old companion app, up to 1.2: only to offer its uninstall (two Bluetooth keyboards confuse the TV). -->

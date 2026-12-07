@@ -15,7 +15,7 @@ public class BootReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         String a = intent.getAction();
         if (!Intent.ACTION_BOOT_COMPLETED.equals(a) && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) return;
-        if (!LinkService.hasPermissions(context)) return;
+        if (!LinkService.hasPermissions(context) || !LinkService.wanted(context)) return;
         try {
             context.startForegroundService(new Intent(context, LinkService.class));
         } catch (RuntimeException ignored) {

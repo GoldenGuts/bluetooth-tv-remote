@@ -117,6 +117,9 @@ final class CoreClient {
         context.unbindService(connection);
         bound = false;
         core = null;
+        state = Protocol.STATE_OFF;
+        flags = 0;
+        startRequested = false;   // the next bind may start the link again (the TV link changed back to Bluetooth)
     }
 
     boolean isConnected() {

@@ -57,6 +57,14 @@ final class Tuning {
     static final String BOX_HOST = "boxHost";
     /** 1: the TV itself is an Android TV or Google TV, reached over Wi-Fi: every key goes there, no Bluetooth link. */
     static final String TV_WIFI = "tvWifi";
+    /**
+     * How the phone reaches an LG TV: LINK_BLUETOOTH (the BLE keyboard) or LINK_LG_WIFI (the TV's own remote API
+     * over Wi-Fi, tv.LgLink: no re-pairing after app updates, can turn the TV on). One value for both screens.
+     */
+    static final String TV_LINK = "tvLink";
+    static final int LINK_BLUETOOTH = 0, LINK_LG_WIFI = 1;
+    /** The IP address of the LG TV for the Wi-Fi link (its client key, MAC and name: files/lg, see tv.LgLink). */
+    static final String TV_HOST = "tvHost";
     /** The setup ran to its end (or was skipped): first start then opens the remote, not the setup. */
     static final String SETUP_DONE = "setupDone";
     /** A thumb-menu choice that is not a key: switch between the TV and the box. */
@@ -196,6 +204,7 @@ final class Tuning {
             case VOLUME_KEYS: case POCKET: case HAPTICS_ON: case BOTTOM_HOME:
                 return p.getInt(key, 1);
             case TV_WIFI: return p.getInt(TV_WIFI, 0);   // one value for both screens
+            case TV_LINK: return p.getInt(TV_LINK, LINK_BLUETOOTH);   // one value for both screens
             default: return 0;
         }
     }
