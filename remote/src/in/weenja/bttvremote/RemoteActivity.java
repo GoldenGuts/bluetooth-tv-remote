@@ -71,8 +71,9 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
     private LinearLayout root;
     private FrameLayout surfaceFrame;
     private ScrollView panel;
-    private View dot;
+    private TopBar topBar;
     private TextView label;
+    /** The status line under the target chip, in topBar. */
     private TextView statusText;
     private TextView hint;
     private FeedbackView feedback;
@@ -706,8 +707,7 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
                     : idle ? "TV not found · is it on? A key looks again"
                     : state == Protocol.STATE_WAITING ? "Waiting for the TV" : "Remote Core or Bluetooth is off";
         }
-        ((GradientDrawable) dot.getBackground()).setColor(color);
-        statusText.setText(practice ? "practice · no keys sent" : line);
+        topBar.setStatus(color, practice ? "practice · no keys sent" : line, targetName());
         panelStatus.setText(header);
         panelStatus.setTextColor(connected ? Cards.ACCENT : Cards.SUBTEXT);
     }
@@ -820,6 +820,7 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         for (int i = 0; i < 4; i++) labels[i] = Tuning.menuName(prefs, i);
         feedback.setMenuLabels(labels, Tuning.menuName(prefs, 4));
         feedback.setQuiet(Tuning.app(prefs, Tuning.ANIMATIONS) == 0);
+        topBar.setQuiet(Tuning.app(prefs, Tuning.ANIMATIONS) == 0);
         hint.setVisibility(Tuning.app(prefs, Tuning.HINTS) == 1 ? View.VISIBLE : View.GONE);
         if (!touchpad) hint.setText(hintText());
         statusText.setVisibility(Tuning.app(prefs, Tuning.STATUS_LINE) == 1 ? View.VISIBLE : View.GONE);
@@ -1065,33 +1066,35 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
                 engine.setSurface(mm(r - l), mm(b - t)));
         surfaceFrame.addView(surface, new FrameLayout.LayoutParams(-1, -1));
 
-        dot = new View(this);
-        GradientDrawable circle = new GradientDrawable();
-        circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(Color.GRAY);
-        dot.setBackground(circle);
-        dot.setAlpha(0.5f);
-        FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(dp(8), dp(8), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        dotLp.topMargin = dp(20);
-        surfaceFrame.addView(dot, dotLp);
+        // Top bar: power, where the keys go (with the status line under it), •••. The cheat sheet is in the panel.
+        topBar = new TopBar(this, new TopBar.Actions() {
+            @Override
+            public boolean tvOn() {
+                return RemoteActivity.this.tvOn();
+            }
 
-        statusText = new TextView(this);
-        statusText.setTextColor(Color.GRAY);
-        statusText.setTextSize(12);
-        statusText.setAlpha(0.7f);
-        statusText.setGravity(Gravity.CENTER_HORIZONTAL);
-        statusText.setText("starting…");
-        FrameLayout.LayoutParams stLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        stLp.topMargin = dp(32);
-        surfaceFrame.addView(statusText, stLp);
+            @Override
+            public void power(boolean on) {
+                powerTv(on);
+            }
 
-        TextView help = new TextView(this);
-        help.setText("?");
-        help.setTextColor(Color.GRAY);
-        help.setTextSize(18);
-        help.setPadding(dp(18), dp(10), dp(18), dp(10));
-        help.setOnClickListener(v -> Help.show(this, this::openTutorial));
-        surfaceFrame.addView(help, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START));
+            @Override
+            public void switchTarget() {
+                RemoteActivity.this.switchTarget(!boxTarget());
+            }
+
+            @Override
+            public void openPanel() {
+                setPanelOpen(true);
+            }
+
+            @Override
+            public void tick() {
+                haptics.play(Pattern.TICK_V);
+            }
+        });
+        statusText = topBar.status;
+        surfaceFrame.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         hint = new TextView(this);
         hint.setText(hintText());
@@ -1102,14 +1105,6 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         FrameLayout.LayoutParams hintLp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
         hintLp.bottomMargin = dp(28);
         surfaceFrame.addView(hint, hintLp);
-
-        TextView more = new TextView(this);
-        more.setText("•••");
-        more.setTextColor(Color.GRAY);
-        more.setTextSize(18);
-        more.setPadding(dp(16), dp(10), dp(16), dp(10));
-        more.setOnClickListener(v -> setPanelOpen(true));
-        surfaceFrame.addView(more, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
 
         touchpadExit = new TextView(this);
         touchpadExit.setText("exit touchpad");
@@ -1154,11 +1149,17 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         ui.page.addView(head);
 
         ui.group("Send keys to");
-        targetSwitch = ui.switchRow("Android TV or Kodi box (Wi-Fi)","Input and power stay on the TV. Volume: see Settings");
-        targetSwitch.setChecked(boxTarget());
-        targetSwitch.setOnCheckedChangeListener((b, on) -> {
-            if (on != boxTarget()) switchTarget(on);
+        targetSwitch = new TargetChoice(this, "TV", "Box", wantBox -> {
+            if (wantBox != boxTarget()) switchTarget(wantBox);
         });
+        targetSwitch.setChecked(boxTarget());
+        LinearLayout target = ui.rowBox();
+        target.setBackground(null);
+        target.addView(targetSwitch, new LinearLayout.LayoutParams(-1, dp(44)));
+        TextView targetNote = ui.label("Box: an Android TV or Kodi box on Wi-Fi. Input and power stay on the TV. "
+                + "Volume: see Settings", 13, Cards.SUBTEXT);
+        targetNote.setPadding(dp(4), dp(10), dp(4), 0);
+        target.addView(targetNote);
         touchpadSwitch = ui.switchRow("Touchpad", "A mouse pointer on the box (Kodi). Slide, tap, hold, two fingers");
         touchpadSwitch.setOnCheckedChangeListener((b, on) -> {
             if (on != touchpad) setTouchpad(on);
@@ -1204,11 +1205,24 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         ui.link("TV settings menu", null, () -> send(Protocol.SETTINGS, Pattern.SETTINGS));
         ui.link("Switch input", "Opens the input list, steps, then OK", this::inputDialog);
         LinearLayout power = ui.rowBox();
-        power.addView(ui.texts("Power off", "Touch and hold"));
-        ((TextView) ((LinearLayout) power.getChildAt(0)).getChildAt(0)).setTextColor(Cards.DANGER);
-        power.setOnClickListener(v -> label("hold to turn the TV off"));
+        String powerHow = "Tap = on · touch and hold = off";
+        power.addView(ui.texts("Power", powerHow));
+        TextView powerNote = (TextView) ((LinearLayout) power.getChildAt(0)).getChildAt(1);
+        power.setOnClickListener(v -> {
+            if (!tvOn()) {
+                powerTv(true);
+                return;
+            }
+            powerNote.setText("Touch and hold to turn the TV off");
+            powerNote.setTextColor(Cards.ACCENT);
+            haptics.play(Pattern.TICK_V);
+            powerNote.postDelayed(() -> {
+                powerNote.setText(powerHow);
+                powerNote.setTextColor(Cards.SUBTEXT);
+            }, 2000);
+        });
         power.setOnLongClickListener(v -> {
-            send(Protocol.POWER, Pattern.HOME);
+            powerTv(false);
             return true;
         });
 
@@ -1241,7 +1255,7 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
     }
 
     private String coreLog = "";
-    private android.widget.Switch targetSwitch;
+    private TargetChoice targetSwitch;
     private android.widget.Switch touchpadSwitch;
 
     private boolean coreDialogShown;
@@ -1286,5 +1300,27 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    // ---- top bar ----
+
+    /** The name on the target chip: "TV", or the box's own name. */
+    private String targetName() {
+        if (!boxTarget()) return "TV";
+        String name = box.model;
+        if (name.isEmpty()) return "Box";
+        return name.startsWith("Kodi") ? "Kodi" : name;
+    }
+
+    // ---- power: STUBS. The LG Wi-Fi link work brings the real bodies; take theirs in the merge. ----
+
+    /** STUB: turns the TV on or off. For now it only sends the power key (a toggle) over the TV link. */
+    private void powerTv(boolean on) {
+        send(Protocol.POWER, Pattern.HOME);
+    }
+
+    /** STUB: whether the TV is on, as far as the app knows. For now: the Bluetooth link is up. */
+    private boolean tvOn() {
+        return core.isConnected();
     }
 }
