@@ -14,6 +14,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The phone's own Wi-Fi address: the box search tries the addresses next to it. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <queries>
         <package android:name="in.weenja.bttvremote.core" />

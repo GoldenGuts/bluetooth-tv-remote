@@ -32,6 +32,8 @@ import android.widget.TextView;
 import in.weenja.bttvremote.Haptics.Pattern;
 import in.weenja.bttvremote.box.BoxLink;
 import in.weenja.bttvremote.box.BoxPairing;
+import in.weenja.bttvremote.tv.LgLink;
+import in.weenja.bttvremote.tv.LgSetup;
 
 import java.io.File;
 
@@ -60,6 +62,7 @@ public class SettingsActivity extends Activity {
         Tuning.cover = d != null && d.getDisplayId() != Display.DEFAULT_DISPLAY;
         haptics = new Haptics(getSystemService(Vibrator.class));
         boxSetup = new BoxSetup(this, prefs, haptics, this::boxDone);
+        lgSetup = new LgSetup(this, this::lgDone);
         build();
         if (state == null && getIntent().getBooleanExtra(SETUP_BOX, false)) main.post(boxSetup::find);
     }
@@ -82,6 +85,7 @@ public class SettingsActivity extends Activity {
                     d.dismiss();
                 })
                 .show());
+        lgRows();
 
         ui.group("Android TV or Kodi box (Wi-Fi)");
         boxAddress = ui.row("Box", "Tap to search your Wi-Fi for the box");
@@ -143,7 +147,7 @@ public class SettingsActivity extends Activity {
         choice("Two-finger tap", Tuning.TWO_TAP, new String[]{"Play/Pause", "Back"});
         toggle("Volume keys control the TV", null, Tuning.VOLUME_KEYS);
         choice("Volume and mute go to", Tuning.VOLUME_TO,
-                new String[]{"TV (Bluetooth)", "Box (Wi-Fi)", "TV, or the box when the TV link is down"});
+                new String[]{"TV", "Box (Wi-Fi)", "TV, or the box when the TV link is down"});
 
         ui.group("Vibration");
         toggle("Vibration", null, Tuning.HAPTICS_ON);
@@ -189,7 +193,7 @@ public class SettingsActivity extends Activity {
         for (String key : prefs.getAll().keySet()) {
             if (key.equals("tutorialSeen") || key.equals("helpSeen") || key.equals(Tuning.TV_TYPE)
                     || key.equals(Tuning.TARGET) || key.equals(Tuning.BOX_HOST) || key.equals(Tuning.TV_WIFI)
-                    || key.equals(Tuning.SETUP_DONE)) continue;
+                    || key.equals(Tuning.SETUP_DONE) || key.equals(Tuning.TV_LINK) || key.equals(Tuning.TV_HOST)) continue;
             if (Tuning.cover == key.endsWith(".cover")) e.remove(key);
         }
         e.apply();
@@ -215,9 +219,71 @@ public class SettingsActivity extends Activity {
                 .show();
     }
 
+    // ---- LG TV over Wi-Fi ----
+
+    private LgSetup lgSetup;
+    private static final String[] TV_LINKS = {"Bluetooth", "Wi-Fi (LG)"};
+
+    /** In the TV card: Bluetooth or Wi-Fi, the paired LG TV, Pair again, Forget. */
+    private void lgRows() {
+        TextView link = ui.row("TV link", "LG: Wi-Fi keeps the pairing after app updates and can turn the TV on. "
+                + "Bluetooth works without Wi-Fi");
+        int current = Math.max(0, Math.min(TV_LINKS.length - 1, Tuning.app(prefs, Tuning.TV_LINK)));
+        link.setText(TV_LINKS[current]);
+        ((View) link.getParent().getParent()).setOnClickListener(v -> new AlertDialog.Builder(this, DIALOG_THEME)
+                .setTitle("TV link")
+                .setSingleChoiceItems(new String[]{"Bluetooth (works without Wi-Fi)",
+                        "Wi-Fi (LG webOS: no re-pairing after updates, can turn the TV on)"}, current, (d, i) -> {
+                    prefs.edit().putInt(Tuning.TV_LINK, i).apply();   // RemoteActivity starts the link on resume
+                    d.dismiss();
+                    build();
+                    if (i == Tuning.LINK_LG_WIFI && prefs.getString(Tuning.TV_HOST, "").isEmpty()) lgSetup.find("");
+                })
+                .show());
+
+        String host = prefs.getString(Tuning.TV_HOST, "");
+        File dir = LgSetup.dir(this);
+        String name = LgLink.savedName(dir);
+        boolean paired = !host.isEmpty() && LgLink.paired(dir);
+        TextView pair = ui.row("LG TV over Wi-Fi", paired ? "Paired: " + (name.isEmpty() ? "LG TV" : name) + " (" + host + ")"
+                : host.isEmpty() ? "Not paired · tap to search your Wi-Fi for the TV" : "Not paired · " + host);
+        pair.setText(paired ? "Pair again" : "Pair");
+        ((View) pair.getParent().getParent()).setOnClickListener(v -> lgSetup.find(host));
+        if (Tuning.app(prefs, Tuning.TV_LINK) == Tuning.LINK_LG_WIFI) {
+            LinearLayout note = ui.rowBox();
+            note.setBackground(null);
+            note.addView(ui.texts("Turn the TV on from the phone", LgSetup.TURN_ON_NOTE));
+        }
+        if (!host.isEmpty() || LgLink.paired(dir)) {
+            LinearLayout forget = ui.rowBox();
+            forget.addView(ui.label("Forget the LG TV", 16, Cards.DANGER));
+            forget.setOnClickListener(v -> new AlertDialog.Builder(this, DIALOG_THEME)
+                    .setMessage("Forget the LG TV? The next pairing shows the prompt on the TV again.")
+                    .setPositiveButton("Forget", (d, w) -> {
+                        LgLink.forget(dir);
+                        prefs.edit().remove(Tuning.TV_HOST).apply();
+                        build();
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show());
+        }
+    }
+
+    private void lgDone(boolean ok, String host, String message) {
+        if (ok) prefs.edit().putString(Tuning.TV_HOST, host).putInt(Tuning.TV_LINK, Tuning.LINK_LG_WIFI).apply();
+        haptics.play(ok ? Pattern.READY : Pattern.ERROR);
+        build();
+        new AlertDialog.Builder(this, DIALOG_THEME)
+                .setTitle(ok ? "LG TV paired" : "No link to the LG TV")
+                .setMessage(ok ? message + "\n\nKeys for the TV now go over Wi-Fi.\n\n" + LgSetup.TURN_ON_NOTE : message)
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
     @Override
     protected void onDestroy() {
         boxSetup.cancel();
+        lgSetup.cancel();
         super.onDestroy();
     }
 
