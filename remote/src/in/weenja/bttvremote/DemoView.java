@@ -31,6 +31,8 @@ final class DemoView extends View {
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF arc = new RectF();
     private final Path path = new Path();
+    /** The thumb menu's own pills and lift line, so the demo looks like the real menu. */
+    private final MenuArt art, small;
 
     private int kind = NONE, dir, steps;
     private String label = "";
@@ -48,6 +50,8 @@ final class DemoView extends View {
         line.setStrokeCap(Paint.Cap.ROUND);
         line.setStrokeJoin(Paint.Join.ROUND);
         text.setTextAlign(Paint.Align.CENTER);
+        art = new MenuArt(c, 17);
+        small = new MenuArt(c, 15);
         setClickable(false);
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -200,9 +204,8 @@ final class DemoView extends View {
                 ring(c, cx, cy, t, a * (1f - lift));
                 if (t >= OPEN) {
                     boolean picked = t >= 1700;
-                    text.setTextSize(13 * dp);
-                    text.setColor(picked ? accent(fade * 200 * (1f - seg(t, 2000, 2400))) : gray(a * 110));
-                    c.drawText("lift: " + label, cx, cy + 52 * dp, text);
+                    small.caption(c, "lift: " + label, cx, cy - 52 * dp, 0,
+                            picked ? accent(fade * 230 * (1f - seg(t, 2000, 2400))) : gray(a * 200));
                 }
                 break;
             }
@@ -213,13 +216,16 @@ final class DemoView extends View {
                 trail(c, cx, cy, x, y, a);
                 thumb(c, x, y, 1f - 0.12f * seg(t, 300, 420), a);
                 ring(c, cx, cy, t, a * (1f - seg(t, 1250, 1450)));
-                if (t >= OPEN) {
-                    float lx = clamp(cx + v[0] * 72 * dp, 40 * dp, w - 40 * dp);
-                    float ly = clamp(cy + v[1] * 72 * dp, 24 * dp, h - 12 * dp);
+                if (t >= OPEN) {   // the same pill and place as in the real menu (FeedbackView)
+                    int glyph = MenuArt.glyphFor(label);
+                    float pw = art.pillWidth(label, glyph), ph = art.pillHeight();
+                    float gap = dir == FeedbackView.UP ? 84 * dp : dir == FeedbackView.DOWN ? 66 * dp : 54 * dp;
+                    float out = gap + (v[0] != 0 ? pw : ph) / 2;
+                    float lx = clamp(cx + v[0] * out, 8 * dp + pw / 2, w - 8 * dp - pw / 2);
+                    float ly = clamp(cy + v[1] * out, 8 * dp + ph / 2, h - 8 * dp - ph / 2);
                     boolean picked = f >= 1f;
-                    text.setTextSize((picked ? 15 : 13) * dp);
-                    text.setColor(picked ? accent(a * 220) : gray(a * 100 * seg(t, OPEN, OPEN + 200)));
-                    c.drawText(label, lx, ly + 5 * dp, text);
+                    art.pill(c, label, glyph, lx, ly, 0, picked ? 1.12f : 1f,
+                            picked ? a : a * 0.9f * seg(t, OPEN, OPEN + 200), picked);
                 }
                 break;
             }
