@@ -6,25 +6,53 @@ struct SettingsView: View {
     /// Goes up after each change, so the rows read the stored values again.
     @State private var tick = 0
     @State private var confirmReset = false
+    @State private var confirmForget: SetupView.ForgetWhat?
 
     var body: some View {
         let _ = tick
         List {
-            Section("TV and box (Wi-Fi)") {
-                NavigationLink { SetupView(model: model) } label: {
-                    HStack {
-                        RowText(title: "TV and box", detail: "An LG TV, an Android TV or Kodi box, or both")
-                        Spacer()
-                        Text([Tuning.tv.isEmpty ? nil : "TV", Tuning.host.isEmpty ? nil : "box"].compactMap { $0 }
-                            .joined(separator: " + ").ifEmpty("Not set"))
-                            .foregroundStyle(Theme.accent)
+            if let t = model.pairedTV {
+                Section("TV") {
+                    PairedRow(icon: "tv", title: "Paired: " + model.tvName.ifEmpty(t.displayName), address: t.host,
+                              status: !t.paired ? "not accepted on the TV yet"
+                                  : model.tvState == .connected ? (model.powerOn ? "connected" : "connected · standby")
+                                  : "not connected", ok: model.tvState == .connected && t.paired)
+                    NavigationLink { SetupView(model: model, start: .pairTV) } label: {
+                        RowText(title: "Pair again", detail: "The TV asks to allow this iPhone")
                     }
+                    .cardRow()
+                    Button { confirmForget = .tv } label: { RowText(title: "Forget this TV", color: Theme.danger) }
+                        .cardRow()
+                }
+            }
+
+            if let b = model.pairedBox {
+                Section("Box") {
+                    PairedRow(icon: b.kind == .kodi ? "play.rectangle" : "tv.and.mediabox", title: "Paired: " + model.boxName,
+                              address: b.host, status: model.boxState == .connected ? "connected · " + b.kind.title : "not connected",
+                              ok: model.boxState == .connected)
+                    NavigationLink { SetupView(model: model, start: .pairBox) } label: {
+                        RowText(title: "Pair again", detail: b.kind == .kodi ? "Kodi needs no code; Android TV shows one"
+                                    : "The box shows a code on the TV")
+                    }
+                    .cardRow()
+                    Button { confirmForget = .box } label: { RowText(title: "Forget this box", color: Theme.danger) }
+                        .cardRow()
+                }
+            }
+
+            Section {
+                NavigationLink { SetupView(model: model) } label: {
+                    RowText(title: model.hasTV || model.hasBox ? "Add or change a TV or box" : "Find your TV or box",
+                            detail: "Searches your Wi-Fi: an LG TV, an Android TV or Kodi box, or both")
                 }
                 .cardRow()
-                if !Tuning.tv.isEmpty && !Tuning.host.isEmpty {
+                if model.hasTV && model.hasBox {
                     choice("Volume and mute go to", Tuning.volumeTo,
                            ["TV", "Box", "TV, or the box when the TV link is down"])
                 }
+            } header: {
+                Text(model.hasTV || model.hasBox ? "Pairing" : "TV and box (Wi-Fi)")
             }
 
             Section("Thumb menu") {
@@ -105,6 +133,16 @@ struct SettingsView: View {
                 Tuning.resetAll()
                 changed()
             }
+        }
+        .confirmationDialog(confirmForget == .tv ? "Forget this TV?" : "Forget this box?",
+                            isPresented: Binding(get: { confirmForget != nil }, set: { if !$0 { confirmForget = nil } }),
+                            titleVisibility: .visible, presenting: confirmForget) { what in
+            Button("Forget", role: .destructive) {
+                if what == .tv { model.forgetTV() } else { model.forgetBox() }
+            }
+        } message: { what in
+            Text(what == .tv ? "The remote stops using it. To use it again, pair again: the TV asks once more."
+                 : "The remote stops using it. An Android TV box then needs its code again.")
         }
     }
 

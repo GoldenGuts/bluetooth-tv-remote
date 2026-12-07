@@ -25,9 +25,8 @@ final class TVLink {
     /// A request the TV does not answer in this time failed.
     private static let requestMs = 5000
 
-    private static let keyKey = "tv.key"
-    private static let macKey = "tv.mac"
-    private static let secureKey = "tv.secure"
+    /// After Wake-on-LAN the TV takes a few seconds to answer: try again often for this long.
+    private static let wakeMs: Int64 = 25_000
 
     private struct Pending {
         let run: @MainActor () -> Void
@@ -51,6 +50,7 @@ final class TVLink {
     /// The person refused the prompt (or it timed out): no new prompt until start() again.
     private var refused = false
     private var playing: Bool?
+    private var wakingUntil: Int64 = 0
 
     private(set) var state = State.off
     private(set) var detail = ""
@@ -59,7 +59,14 @@ final class TVLink {
     /// The TV's power state: "Active", "Active Standby", "Screen Off", "Suspend", or "" (not known yet).
     private(set) var power = ""
 
-    static var paired: Bool { UserDefaults.standard.string(forKey: keyKey) != nil }
+    /// The TV accepted this iPhone once (it gave a client key).
+    static var paired: Bool { Paired.tv?.paired == true }
+
+    /// The remembered TV, when it is the one this link talks to: its key, MAC addresses and TLS flag.
+    private var record: PairedTV? {
+        guard let t = Paired.tv, t.host == host else { return nil }
+        return t
+    }
 
     /// An LG TV answers on its remote-app ports.
     static func at(_ host: String) async -> Bool {
@@ -67,16 +74,27 @@ final class TVLink {
         return await Conn.probe(host, UInt16(wsPort))
     }
 
-    /// Forgets the client key: the next connection shows the prompt on the TV again.
+    /// Keeps what the TV told in its record, while this link runs: a TV forgotten meanwhile stays forgotten.
+    private func remember(_ change: (inout PairedTV) -> Void) {
+        guard started else { return }
+        Paired.updateTV(host, change)
+    }
+
+    /// Forgets the client key: the next connection shows the prompt on the TV again. The MAC addresses stay.
     static func forget() {
-        UserDefaults.standard.removeObject(forKey: keyKey)
-        UserDefaults.standard.removeObject(forKey: macKey)
+        guard var t = Paired.tv else { return }
+        t.clientKey = nil
+        Paired.tv = t
     }
 
     var isConnected: Bool { ready }
     var hasPointer: Bool { ready && pointer != nil }
     /// The TV is in standby: the link works, the screen is off.
     var standby: Bool { ready && ["Active Standby", "Suspend", "Power Off"].contains(power) }
+    /// The TV is on: the link works and the screen is on (or only the picture is off).
+    var isOn: Bool { ready && !standby }
+    /// Wake-on-LAN went out a short while ago and the TV is not on yet.
+    var waking: Bool { !isOn && Self.now() < wakingUntil }
 
     // MARK: - start and stop
 
@@ -190,22 +208,36 @@ final class TVLink {
         }
     }
 
-    /// On: off and standby wake up (Wake-on-LAN, and a turn-on request in standby). Off: the TV turns off.
+    /// The power key toggles: an on TV turns off, an off one (or one in standby) wakes up.
     private func power(_ r: @escaping Result) {
-        if ready && !standby {
-            submit({ [weak self] in self?.request("system/turnOff", [:], r) }, r)
-            return
-        }
-        if ready { request("system/turnOn", [:]) { _ in } }
+        if isOn { powerOff(r) } else { powerOn(r) }
+    }
+
+    /// Turns the TV off (standby). Waits for the link like a key while it connects.
+    func powerOff(_ r: @escaping Result) {
+        wakingUntil = 0
+        submit({ [weak self] in self?.request("system/turnOff", [:], r) }, r)
+    }
+
+    /**
+     Wakes the TV: Wake-on-LAN, and a turn-on request when the link works in standby. Then the link tries again every
+     second for a while, as the TV takes a few seconds to answer. False: no MAC address known and no link.
+     */
+    func powerOn(_ r: @escaping Result) {
         let sent = wakeOnLan()
-        wake()   // connect again soon: the TV takes a few seconds
-        Task { r(sent) }
+        if sent || ready { wakingUntil = Self.now() + Self.wakeMs }
+        wake()
+        if ready {
+            request("system/turnOn", [:]) { reply in r(reply != nil || sent) }
+        } else {
+            Task { r(sent) }
+        }
     }
 
     /// Magic packets to the TV's address and its subnet. Needs "Turn on via Wi-Fi" on the TV.
     @discardableResult
     func wakeOnLan() -> Bool {
-        let macs = UserDefaults.standard.stringArray(forKey: Self.macKey) ?? []
+        let macs = record?.macs ?? []
         guard !host.isEmpty, !macs.isEmpty else { return false }
         var targets = [host]
         let parts = host.split(separator: ".")
@@ -335,7 +367,8 @@ final class TVLink {
             if refused {
                 await pause(86_400_000)   // until start() again (Settings → TV → Pair again)
             } else if delay > 0 {
-                await pause(queue.isEmpty ? delay : 200)
+                // Keys wait, or the TV wakes up: try again soon
+                await pause(!queue.isEmpty ? 200 : Self.now() < wakingUntil ? min(delay, 1000) : delay)
             }
             delay = max(1000, min(delay * 2, 10_000))
         }
@@ -364,7 +397,7 @@ final class TVLink {
         request("system/getSystemInfo", [:]) { [weak self] info in
             if let name = info?["modelName"] as? String, !name.isEmpty { self?.model = "LG " + name }
         }
-        c.sendText(Self.json(Self.registration(clientKey: UserDefaults.standard.string(forKey: Self.keyKey))))
+        c.sendText(Self.json(Self.registration(clientKey: record?.clientKey)))
         while alive(gen) {
             let text = try await c.readMessage()
             guard let m = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { continue }
@@ -374,14 +407,15 @@ final class TVLink {
 
     /// ws on 3000 first (older firmware), wss on 3001 when the TV wants TLS. The last way that worked goes first.
     private func openMain() async throws -> Conn {
-        let secureFirst = UserDefaults.standard.bool(forKey: Self.secureKey)
+        let secureFirst = record?.secure ?? false
         var lastError: Error = LinkError.closed
         for secure in secureFirst ? [true, false] : [false, true] {
-            let url = URL(string: "\(secure ? "wss" : "ws")://\(host):\(secure ? Self.wssPort : Self.wsPort)/")!
+            guard let url = URL(string: "\(secure ? "wss" : "ws")://\(Self.urlHost(host)):\(secure ? Self.wssPort : Self.wsPort)/")
+            else { throw LinkError.closed }
             let c = Conn(webSocket: url)
             do {
                 try await c.open(timeout: 5)
-                UserDefaults.standard.set(secure, forKey: Self.secureKey)
+                remember { $0.secure = secure }
                 return c
             } catch {
                 lastError = error
@@ -403,7 +437,11 @@ final class TVLink {
                 }
             case "registered":
                 if let key = payload?["client-key"] as? String {
-                    UserDefaults.standard.set(key, forKey: Self.keyKey)
+                    let name = model
+                    remember { t in
+                        t.clientKey = key
+                        if t.name.isEmpty { t.name = name }
+                    }
                 }
                 registered(gen)
             default:   // "error": the person said no, or the prompt timed out
@@ -425,20 +463,28 @@ final class TVLink {
         main?.idleTimeout(30)   // the power-state check below answers every 10 s
         request("com.webos.service.networkinput/getPointerInputSocket", [:]) { [weak self] reply in
             guard let self, alive(gen) else { return }
-            guard let path = reply?["socketPath"] as? String, let url = pointerURL(path) else {
+            guard let path = reply?["socketPath"] as? String,
+                  let url = Self.pointerURL(path, secure: record?.secure == true, host: host) else {
                 drop()
                 return
             }
             Task { await self.openPointer(url, gen) }
         }
-        request("com.webos.service.connectionmanager/getinfo", [:]) { info in
+        // Some firmware answers the system info only after the registration: ask again, and name the record
+        request("system/getSystemInfo", [:]) { [weak self] info in
+            guard let name = info?["modelName"] as? String, !name.isEmpty else { return }
+            self?.model = "LG " + name
+            self?.remember { if $0.name.isEmpty { $0.name = "LG " + name } }
+        }
+        request("com.webos.service.connectionmanager/getinfo", [:]) { [weak self] info in
             let macs = ["wiredInfo", "wifiInfo"].compactMap { (info?[$0] as? [String: Any])?["macAddress"] as? String }
                 .filter { !$0.isEmpty && $0 != "00:00:00:00:00:00" }
-            if !macs.isEmpty { UserDefaults.standard.set(macs, forKey: Self.macKey) }
+            if !macs.isEmpty { self?.remember { $0.macs = macs } }
         }
         request("com.webos.service.tvpower/power/getPowerState", [:], subscribe: true) { [weak self] state in
             guard let self, let s = state?["state"] as? String else { return }
             power = s
+            if isOn { wakingUntil = 0 }
             if ready { report(.connected, standby ? "standby" : "") }
         }
         request("com.webos.media/getForegroundAppInfo", [:], subscribe: true) { [weak self] info in
@@ -459,13 +505,29 @@ final class TVLink {
         }
     }
 
-    /// The TV names its button socket with ws:// and port 3000; a TV that wants TLS takes it on wss:// and 3001.
-    private func pointerURL(_ path: String) -> URL? {
+    /**
+     The TV names its button socket with ws:// and port 3000; a TV that wants TLS takes it on wss:// and 3001. The TV also
+     names its own address, which can differ from the one this iPhone reaches it at (another interface, a mapped
+     address): the host is the one the main link uses; the port and the path stay. Same as LgLink.pointerUrl on Android.
+     */
+    static func pointerURL(_ path: String, secure: Bool, host: String) -> URL? {
         var p = path
-        if UserDefaults.standard.bool(forKey: Self.secureKey) && p.hasPrefix("ws://") {
-            p = "wss://" + p.dropFirst(5).replacingOccurrences(of: ":\(Self.wsPort)/", with: ":\(Self.wssPort)/")
+        if secure && p.hasPrefix("ws://") {
+            p = "wss://" + p.dropFirst(5).replacingOccurrences(of: ":\(wsPort)/", with: ":\(wssPort)/")
         }
-        return URL(string: p)
+        guard !host.isEmpty, let scheme = p.range(of: "://") else { return URL(string: p) }
+        let rest = p[scheme.upperBound...]
+        let slash = rest.firstIndex(of: "/") ?? rest.endIndex
+        let authority = rest[..<slash]
+        let port: Substring = authority.hasPrefix("[")
+            ? authority.range(of: "]:").map { authority[authority.index(after: $0.lowerBound)...] } ?? ""
+            : authority.lastIndex(of: ":").map { authority[$0...] } ?? ""
+        return URL(string: String(p[..<scheme.upperBound]) + urlHost(host) + port + rest[slash...])
+    }
+
+    /// A host as it goes into a URL: an IPv6 address in brackets.
+    static func urlHost(_ host: String) -> String {
+        host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
     }
 
     private func openPointer(_ url: URL, _ gen: Int) async {

@@ -45,12 +45,13 @@ struct HelpView: View {
                 para("An app cannot take the iPhone volume buttons. A soundbar on HDMI-CEC follows the TV or the box.")
 
                 heading("LG TV, Android TV or Kodi box (Wi-Fi)")
-                item("Settings → TV and box", "Find them on your Wi-Fi, or type an address. LG TV: accept the prompt "
-                     + "on the TV once. Android TV: type the code once")
-                item("••• → Send keys to", "With a TV and a box: keys go to one. Input and power stay on the TV")
+                item("••• → TV and box", "Find them on your Wi-Fi, or type an address. LG TV: accept the prompt "
+                     + "on the TV once. Android TV: type the code once. The app remembers them")
+                item("Name at the top", "Where keys go. Tap: TV ↔ box. Input and power stay on the TV")
                 item("TV ↔ box", "Switch without a look: put it on a thumb-menu slot in Settings")
                 item("••• → Touchpad", "Kodi or LG TV: a mouse pointer. Slide, tap, hold, two fingers")
                 item("••• → Type on the TV", "Letters appear in the TV search box as you type. Voice works too")
+                item("⏻ at the top left", "TV off: tap turns it on. TV on: touch and hold until the ring is full")
                 item("Power on an LG TV", "Turn on \"Turn on via Wi-Fi\" in the TV's settings, under General → Devices")
 
                 heading("Vibrations")
@@ -61,7 +62,7 @@ struct HelpView: View {
                 item("Light tick", "Arrow step (up/down sharper, left/right lower)")
 
                 heading("Screen")
-                item("Dot at the top", "Green = connected, orange = connecting, red = not connected, gray = off or nothing set up")
+                item("Dot by the name", "Green = connected, orange = connecting, red = not connected, gray = off or nothing set up")
                 item("••• at the top right", "Extras: text, voice, volume, practice, settings")
                 item("Practice", "Gestures without keys, with big labels")
 

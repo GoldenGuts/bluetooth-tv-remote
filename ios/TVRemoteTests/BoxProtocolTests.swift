@@ -88,6 +88,25 @@ struct BoxProtocolTests {
         #expect(TVLink.json(["b": 1, "a": "x"]) == #"{"a":"x","b":1}"#)
     }
 
+    /// The button socket: the TV's scheme and port (wss and 3001 when it wants TLS), the host the main link reaches.
+    @Test func pointerURL() {
+        let path = "ws://127.0.0.1:3000/resources/abc/netinput.pointer.sock"
+        #expect(TVLink.pointerURL(path, secure: true, host: "10.0.2.2")?.absoluteString
+                == "wss://10.0.2.2:3001/resources/abc/netinput.pointer.sock")
+        #expect(TVLink.pointerURL(path, secure: false, host: "192.168.1.20")?.absoluteString
+                == "ws://192.168.1.20:3000/resources/abc/netinput.pointer.sock")
+        #expect(TVLink.pointerURL("wss://192.168.1.20:3001/x", secure: true, host: "192.168.1.20")?.absoluteString
+                == "wss://192.168.1.20:3001/x")
+        #expect(TVLink.pointerURL("ws://192.168.1.20:3000/p", secure: false, host: "fe80::1")?.absoluteString
+                == "ws://[fe80::1]:3000/p")
+        #expect(TVLink.pointerURL("ws://[fe80::2]:3000/p", secure: true, host: "10.0.0.5")?.absoluteString
+                == "wss://10.0.0.5:3001/p")
+        #expect(TVLink.pointerURL(path, secure: false, host: "")?.absoluteString == path)   // no host yet: the TV's
+        #expect(TVLink.urlHost("fe80::1") == "[fe80::1]")
+        #expect(TVLink.urlHost("[fe80::1]") == "[fe80::1]")
+        #expect(TVLink.urlHost("192.168.1.20") == "192.168.1.20")
+    }
+
     @Test func keyCodes() {
         #expect(Key.code(Key.up) == 19)
         #expect(Key.code(Key.power) == 26)

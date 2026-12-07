@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The black gesture surface with a few quiet marks on top: help, the link dot and line, and the extras button.
+/// The black gesture surface with a quiet bar on top: power, where keys go (and the link line), and the extras.
 struct RemoteScreen: View {
     @Bindable var model: RemoteModel
     @Environment(\.scenePhase) private var phase
@@ -10,24 +10,32 @@ struct RemoteScreen: View {
         ZStack {
             Surface(model: model).ignoresSafeArea()
             VStack(spacing: 0) {
-                HStack(alignment: .top) {
-                    corner("?") { model.showHelp = true }
-                    Spacer()
-                    VStack(spacing: 6) {
-                        Circle().fill(model.dotColor).frame(width: 8, height: 8).opacity(0.5)
-                        if model.statusVisible {
-                            Text(model.statusLine)
-                                .font(.system(size: 12))
+                VStack(spacing: 2) {
+                    HStack(alignment: .center, spacing: 0) {
+                        PowerButton(model: model)
+                        Spacer(minLength: 8)
+                        TargetChip(model: model)
+                        Spacer(minLength: 8)
+                        Button { model.panelOpen = true } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 18, weight: .semibold))
                                 .foregroundStyle(.gray)
-                                .opacity(0.7)
-                                .multilineTextAlignment(.center)
+                                .frame(width: 48, height: 48)
+                                .contentShape(Rectangle())
                         }
+                        .accessibilityLabel("More")
                     }
-                    .padding(.top, 12)
-                    .allowsHitTesting(false)
-                    Spacer()
-                    corner("•••") { model.panelOpen = true }
+                    .padding(.horizontal, 6)
+                    if model.statusVisible {
+                        Text(model.statusLine)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.gray)
+                            .opacity(0.7)
+                            .multilineTextAlignment(.center)
+                            .allowsHitTesting(false)
+                    }
                 }
+                .padding(.top, 4)
                 Spacer()
                 if !model.hasBox && !model.hasTV {
                     Button("Set up your TV or box") { model.showSetup = true }
@@ -94,15 +102,147 @@ struct RemoteScreen: View {
         }
     }
 
-    private func corner(_ title: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 18))
-                .foregroundStyle(.gray)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .contentShape(Rectangle())
+}
+
+/// Animations follow Settings → Screen → Animations.
+private func animated(_ body: () -> Void) {
+    if Tuning.app(Tuning.animations) == 1 { withAnimation(.snappy(duration: 0.28), body) } else { body() }
+}
+
+/**
+ Power, gray in a small circle. The TV on: a tap says to hold, and a hold of 0.6 s fills a ring and turns it off (a tap
+ alone never turns a TV off). The TV off or away: a tap turns it on (LG: Wake-on-LAN), and the ring turns while it wakes.
+ */
+struct PowerButton: View {
+    let model: RemoteModel
+    @State private var pressing = false
+    @State private var cancelled = false
+    @State private var fired = false
+    @State private var progress: CGFloat = 0
+    @State private var hold: Task<Void, Never>?
+    @State private var spin = false
+
+    static let holdSeconds = 0.6
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(Color.gray.opacity(pressing ? 0.6 : 0.35), lineWidth: 1.2)
+                .frame(width: 34, height: 34)
+            Image(systemName: "power")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.gray.opacity(model.powerOn ? 0.95 : 0.55))
+            Circle()
+                .trim(from: 0, to: progress)
+                .stroke(Theme.danger, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .frame(width: 34, height: 34)
+            if model.poweringOn {
+                Circle()
+                    .trim(from: 0, to: 0.25)
+                    .stroke(Theme.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(spin ? 270 : -90))
+                    .frame(width: 34, height: 34)
+                    .onAppear {
+                        guard Tuning.app(Tuning.animations) == 1 else { return }
+                        withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) { spin = true }
+                    }
+                    .onDisappear { spin = false }
+            }
         }
+        .frame(width: 48, height: 48)
+        .contentShape(Rectangle())
+        .gesture(press)
+        .accessibilityElement()
+        .accessibilityLabel("Power")
+        .accessibilityValue(model.powerOn ? "on" : "off")
+        .accessibilityHint(model.powerOn ? "Touch and hold to turn \(model.powerTarget) off" : "Turns \(model.powerTarget) on")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { model.powerTapped() }
+        .accessibilityAction(named: "Turn off") { model.powerHeld() }
+    }
+
+    /// Down: with the TV on, the ring starts to fill. Up early: a tap. Slid away: nothing.
+    private var press: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .onChanged { g in
+                if !pressing {
+                    pressing = true
+                    cancelled = false
+                    fired = false
+                    if model.powerOn { startHold() }
+                }
+                if !cancelled && hypot(g.translation.width, g.translation.height) > 30 {
+                    cancelled = true
+                    stopHold()
+                }
+            }
+            .onEnded { _ in
+                let wasTap = !fired && !cancelled
+                stopHold()
+                pressing = false
+                if wasTap { model.powerTapped() }
+            }
+    }
+
+    private func startHold() {
+        progress = 0
+        withAnimation(.linear(duration: Self.holdSeconds)) { progress = 1 }
+        hold = Task {
+            try? await Task.sleep(for: .seconds(Self.holdSeconds))
+            guard !Task.isCancelled, pressing, !cancelled else { return }
+            fired = true
+            model.powerHeld()
+            withAnimation(.easeOut(duration: 0.3)) { progress = 0 }
+        }
+    }
+
+    private func stopHold() {
+        hold?.cancel()
+        hold = nil
+        if !fired { withAnimation(.easeOut(duration: 0.2)) { progress = 0 } }
+    }
+}
+
+/**
+ Where keys go now: the TV or the box, with the dot of its link. A tap switches between them; with only one set up, it
+ opens the setup to add the other.
+ */
+struct TargetChip: View {
+    let model: RemoteModel
+
+    var body: some View {
+        Button {
+            animated { model.targetChipTapped() }
+        } label: {
+            HStack(spacing: 8) {
+                Circle().fill(model.dotColor).frame(width: 7, height: 7)
+                Text(model.targetTitle)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Theme.text.opacity(0.85))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .id(model.targetTitle)
+                    .transition(.asymmetric(insertion: .move(edge: model.boxIsTarget ? .trailing : .leading).combined(with: .opacity),
+                                            removal: .opacity))
+                Image(systemName: model.hasTV && model.hasBox ? "arrow.left.arrow.right" : "plus")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.gray)
+                    .symbolEffect(.bounce, value: model.boxIsTarget)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            .background(Capsule().fill(Color.white.opacity(0.07)))
+            .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
+            .clipShape(Capsule())
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: 230)
+        .accessibilityLabel("Keys go to \(model.targetTitle)")
+        .accessibilityHint(model.hasTV && model.hasBox ? "Switches between the TV and the box"
+                           : model.hasTV || model.hasBox ? "Sets up the other device" : "Sets up your TV or box")
     }
 }
 

@@ -25,8 +25,11 @@ final class FeedbackView: UIView {
     /// The size changed: the engine needs the width for the edge strips.
     var onResize: ((CGSize) -> Void)?
 
-    private var menuLabels = ["Home", "Settings", "Input", "Mute"]   // by direction UP..LEFT
+    private var menuLabels = ["Home", "Settings", "Input list", "Mute"]   // by direction UP..LEFT
+    private var menuIcons: [String?] = ["house.fill", "gearshape.fill", "cable.connector.horizontal",
+                                        "speaker.slash.fill"]
     private var centerLabel = "Play/Pause"
+    private var centerIcon: String? = "playpause.fill"
     private var quiet = false
 
     /// Short-lived marks: a step arrow, a tap ripple, an error ring.
@@ -52,6 +55,7 @@ final class FeedbackView: UIView {
     private var menuOpen = false
     private var menuX: CGFloat = 0, menuY: CGFloat = 0
     private var menuPick = -1   // -1 none, 0..3 direction, 4 center
+    private var menuOpenedAt: Double = 0
     private var menuClosedAt: Double = 0
     private var knobSteps = 0
     private var knobUsed = false
@@ -80,9 +84,12 @@ final class FeedbackView: UIView {
         slopPx = CGFloat(slopMm) * pointsPerMm
     }
 
-    func setMenuLabels(_ byDir: [String], center: String) {
+    /// The thumb-menu slots by direction UP..LEFT, and lift. Icons: SF Symbol names (nil: none).
+    func setMenuLabels(_ byDir: [String], center: String, icons: [String?] = [], centerIcon: String? = nil) {
         menuLabels = byDir
         centerLabel = center
+        menuIcons = icons.count == 4 ? icons : [nil, nil, nil, nil]
+        self.centerIcon = centerIcon
     }
 
     /// Animations off: only the touch point and the menu labels, no arrows or ripples.
@@ -188,6 +195,7 @@ final class FeedbackView: UIView {
         holdPossible = false
         menuX = x
         menuY = y
+        menuOpenedAt = now()
         animate()
     }
 
@@ -241,6 +249,13 @@ final class FeedbackView: UIView {
         let now = now()
         var busy = down
 
+        // thumb menu: open, or a short fade after a pick (animations off: it stays, then goes)
+        let sinceClose = menuClosedAt > 0 ? now - menuClosedAt : 0
+        let menuVisible = menuOpen || (menuPick >= 0 && sinceClose < 450)
+        let menuFade = CGFloat(menuOpen || quiet ? 1 : 1 - sinceClose / 450)
+            * CGFloat(quiet || frozenAt != nil ? 1 : min(1, (now - menuOpenedAt) / 120))   // and a quick fade in
+        if menuVisible { drawScrim(c, menuX, menuY, menuFade) }
+
         if down {
             // the finger and the start point
             stroke(c, Self.gray(70), 1.5) { $0.addEllipse(in: circle(startX, startY, 16)) }
@@ -252,24 +267,23 @@ final class FeedbackView: UIView {
                     $0.addLine(to: CGPoint(x: x, y: y))
                 }
             }
-            // hold timer: the ring fills until the menu opens
+            // hold timer: the ring fills until the menu opens, on a faint track
             if holdPossible && !menuOpen {
                 let p = min(1, (now - downAt) / holdMs)
-                if p > 0.15 {
-                    stroke(c, Self.accent.withAlphaComponent(150 / 255), 2.5) {
-                        $0.addArc(center: CGPoint(x: startX, y: startY), radius: 16, startAngle: -.pi / 2,
+                if p > 0.1 {
+                    let shown = CGFloat(quiet ? 1 : min(1, (p - 0.1) / 0.15))
+                    let center = CGPoint(x: startX, y: startY)
+                    stroke(c, Self.gray(55 * shown), 3) { $0.addEllipse(in: circle(startX, startY, 24)) }
+                    stroke(c, Self.accent.withAlphaComponent(0.95 * shown), 3.5) {
+                        $0.addArc(center: center, radius: 24, startAngle: -.pi / 2,
                                   endAngle: -.pi / 2 + 2 * .pi * p, clockwise: false)
                     }
                 }
             }
         }
 
-        // thumb menu labels, and a short fade after a pick
-        let sinceClose = menuClosedAt > 0 ? now - menuClosedAt : 0
-        let menuVisible = menuOpen || (menuPick >= 0 && sinceClose < 450)
         if menuVisible {
-            let fade = menuOpen ? 1 : 1 - sinceClose / 450
-            drawMenu(c, CGFloat(fade))
+            drawMenu(c, menuFade)
             busy = true
         }
 
@@ -286,32 +300,133 @@ final class FeedbackView: UIView {
         }
     }
 
+    /// A soft dark disc under the menu: it lifts the pills off the black and mutes the trail under them.
+    private func drawScrim(_ c: CGContext, _ x: CGFloat, _ y: CGFloat, _ fade: CGFloat) {
+        let tone = { (a: CGFloat) in UIColor(red: 20 / 255, green: 21 / 255, blue: 26 / 255, alpha: a * fade).cgColor }
+        guard let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [tone(0.96), tone(0.8), tone(0)] as CFArray,
+                                 locations: [0, 0.55, 1]) else { return }
+        let p = CGPoint(x: x, y: y)
+        c.drawRadialGradient(g, startCenter: p, startRadius: 0, endCenter: p, endRadius: Self.scrimRadius, options: [])
+    }
+
     private func drawMenu(_ c: CGContext, _ fade: CGFloat) {
-        let r: CGFloat = 72
-        stroke(c, Self.gray(45 * fade), 1.5) { $0.addEllipse(in: circle(menuX, menuY, r * 0.55)) }
-        for d in 0..<4 {
+        let center = CGPoint(x: menuX, y: menuY)
+        // the lift zone
+        stroke(c, Self.gray(70 * fade), 1.5) { $0.addEllipse(in: circle(menuX, menuY, Self.liftRadius)) }
+        for d in 0..<4 where menuLabels[d] != Tuning.menuChoiceNames[0] {   // "Nothing": no pill
             let sd = screenDir(d)
-            let v = Self.vector(sd)
-            let lx = clamp(menuX + v.x * r, 36, bounds.width - 36)
-            let ly = clamp(menuY + v.y * r, 24, bounds.height - 12)
             let picked = menuPick == sd
             let dim = menuPick >= 0 && !picked
-            let a = (picked ? 255 : dim ? 50 : 150) * fade
-            text(menuLabels[d], lx, ly + 5, picked ? 15 : 13, picked ? Self.accent.withAlphaComponent(a / 255) : Self.gray(a))
+            Self.drawPill(c, menuLabels[d], menuIcons[d], dir: sd, from: center, picked: picked,
+                          alpha: fade * (dim ? 0.35 : 1), in: bounds)
         }
-        // center: Play/Pause, or the knob dial after a twist
+        // center: lift = Play/Pause, or the seek dial after a twist
+        let captionY = menuY + Self.liftRadius + 18
         if knobUsed {
+            for k in -3...3 {   // notches of 15°, the one at the top is where the twist started
+                let r = (-90 + CGFloat(k) * 15) * .pi / 180
+                stroke(c, Self.gray(90 * fade), 2) {
+                    $0.move(to: CGPoint(x: menuX + cos(r) * (Self.liftRadius + 4), y: menuY + sin(r) * (Self.liftRadius + 4)))
+                    $0.addLine(to: CGPoint(x: menuX + cos(r) * (Self.liftRadius + 10), y: menuY + sin(r) * (Self.liftRadius + 10)))
+                }
+            }
             let start = (-90 + CGFloat(knobSteps) * 15 - 20) * .pi / 180
-            stroke(c, Self.accent.withAlphaComponent(160 * fade / 255), 2) {
-                $0.addArc(center: CGPoint(x: menuX, y: menuY), radius: 26, startAngle: start,
+            stroke(c, Self.accent.withAlphaComponent(0.95 * fade), 4) {
+                $0.addArc(center: center, radius: Self.liftRadius, startAngle: start,
                           endAngle: start + 40 * .pi / 180, clockwise: false)
             }
-            text("seek \(knobSteps > 0 ? "+" : "")\(knobSteps)", menuX, menuY + 46, 12, Self.gray(150 * fade))
+            Self.caption("seek \(knobSteps > 0 ? "+" : "")\(knobSteps)", nil, clamp(menuX, 70, bounds.width - 70), captionY,
+                         Self.accent.withAlphaComponent(fade))
         } else {
             let picked = menuPick == 4
-            let color = picked ? Self.accent.withAlphaComponent(fade) : Self.gray((menuPick >= 0 ? 50 : 130) * fade)
-            text("lift: " + centerLabel, menuX, menuY + 46, 12, color)
+            let color = picked ? Self.accent.withAlphaComponent(fade)
+                : Self.nearWhite.withAlphaComponent((menuPick >= 0 ? 0.35 : 0.9) * fade)
+            Self.caption("lift: " + centerLabel, centerIcon, clamp(menuX, 90, bounds.width - 90), captionY, color)
         }
+    }
+
+    // MARK: - the thumb-menu look (also used by the tutorial demo)
+
+    static let nearWhite = UIColor(red: 244 / 255, green: 244 / 255, blue: 248 / 255, alpha: 1)
+    private static let onAccent = UIColor(red: 10 / 255, green: 14 / 255, blue: 26 / 255, alpha: 1)
+    private static let pillFont = UIFont.systemFont(ofSize: 17, weight: .semibold)
+    private static let captionFont = UIFont.systemFont(ofSize: 15, weight: .medium)
+    private static let pillHeight: CGFloat = 46
+    static let liftRadius: CGFloat = 30
+    private static let scrimRadius: CGFloat = 210
+    /// From the hold point to the near edge of a pill: up and down, and left and right.
+    private static let gapV: CGFloat = 76, gapH: CGFloat = 46
+    private static var icons: [String: UIImage] = [:]
+
+    static func icon(_ name: String, _ size: CGFloat) -> UIImage? {
+        let key = "\(name)@\(size)"
+        if let i = icons[key] { return i }
+        let i = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: .semibold))
+        icons[key] = i
+        return i
+    }
+
+    /**
+     One slot: a rounded pill with an icon and a label, in screen direction `dir` from the hold point. The picked one
+     fills with the accent and grows a little. It stays on the screen near an edge.
+     */
+    static func drawPill(_ c: CGContext, _ label: String, _ iconName: String?, dir: Int, from p: CGPoint, picked: Bool,
+                         alpha: CGFloat, in bounds: CGRect) {
+        guard alpha > 0.005 else { return }
+        // Place by the normal size, so the picked pill grows where it stands
+        let w0 = (label as NSString).size(withAttributes: [.font: pillFont]).width
+            + (iconName.flatMap { icon($0, 16) }.map { $0.size.width + 8 } ?? 0) + 36
+        let v = vector(dir)
+        var cx = p.x + v.x * (gapH + w0 / 2)
+        var cy = p.y + v.y * (gapV + pillHeight / 2)
+        let s: CGFloat = picked ? 1.1 : 1
+        let font = pillFont.withSize(17 * s)
+        let img = iconName.flatMap { icon($0, 16 * s) }
+        let iw = img.map { $0.size.width + 8 * s } ?? 0
+        let w = w0 * s, h = pillHeight * s
+        let inset = bounds.insetBy(dx: 10, dy: 10)
+        cx = clamp(cx, inset.minX + w / 2, inset.maxX - w / 2)
+        cy = clamp(cy, inset.minY + h / 2, inset.maxY - h / 2)
+        let rect = CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h)
+        let shape = UIBezierPath(roundedRect: rect, cornerRadius: h / 2).cgPath
+        c.beginPath()
+        c.addPath(shape)
+        if picked {
+            c.setFillColor(accent.withAlphaComponent(alpha).cgColor)
+            c.fillPath()
+        } else {
+            c.setFillColor(UIColor(white: 1, alpha: 0.12 * alpha).cgColor)
+            c.fillPath()
+            c.beginPath()
+            c.addPath(shape)
+            c.setStrokeColor(UIColor(white: 1, alpha: 0.18 * alpha).cgColor)
+            c.setLineWidth(1)
+            c.strokePath()
+        }
+        let fg = (picked ? onAccent : nearWhite).withAlphaComponent(alpha)
+        var x = rect.minX + 18 * s
+        if let img {
+            img.withTintColor(fg, renderingMode: .alwaysOriginal)
+                .draw(in: CGRect(x: x, y: cy - img.size.height / 2, width: img.size.width, height: img.size.height))
+            x += iw
+        }
+        (label as NSString).draw(at: CGPoint(x: x, y: cy - font.lineHeight / 2),
+                                 withAttributes: [.font: font, .foregroundColor: fg])
+    }
+
+    /// The line under the lift zone: "lift: Play/Pause" with its icon, or the seek steps.
+    private static func caption(_ s: String, _ iconName: String?, _ x: CGFloat, _ y: CGFloat, _ color: UIColor) {
+        let attrs: [NSAttributedString.Key: Any] = [.font: captionFont, .foregroundColor: color]
+        let tw = (s as NSString).size(withAttributes: attrs).width
+        let img = iconName.flatMap { icon($0, 13) }
+        let iw = img.map { $0.size.width + 6 } ?? 0
+        var left = x - (tw + iw) / 2
+        if let img {
+            img.withTintColor(color, renderingMode: .alwaysOriginal)
+                .draw(in: CGRect(x: left, y: y - img.size.height / 2, width: img.size.width, height: img.size.height))
+            left += iw
+        }
+        (s as NSString).draw(at: CGPoint(x: left, y: y - captionFont.lineHeight / 2), withAttributes: attrs)
     }
 
     private func drawMark(_ c: CGContext, _ m: Mark, _ t: CGFloat) {

@@ -16,6 +16,10 @@ final class Discovery {
         let endpoint: NWEndpoint
         var id: String { kind + "|" + name }
         var isTV: Bool { kind == Discovery.lgTV }
+        /// The name without AirPlay's "[LG] " mark.
+        var displayName: String {
+            name.hasPrefix("[LG] ") ? String(name.dropFirst(5)) : name
+        }
     }
 
     static let lgTV = "LG TV"
@@ -34,6 +38,12 @@ final class Discovery {
 
     func start() {
         guard browsers.isEmpty else { return }
+        #if DEBUG
+        if let shown = Shots.found {   // screenshots: a fixed list, and no search on the real network
+            found = shown
+            return
+        }
+        #endif
         for (type, kind) in Self.types {
             let b = NWBrowser(for: .bonjourWithTXTRecord(type: type, domain: nil), using: .tcp)
             b.browseResultsChangedHandler = { [weak self] results, _ in

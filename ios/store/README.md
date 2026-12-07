@@ -3,7 +3,9 @@
 The listing text is in the `asc` metadata format: `app-info/en-US.json` (name, subtitle, privacy URL) and
 `version/1.0.0/en-US.json` (description, keywords, promotional text, support URL). The word "Bluetooth" is
 not in the listing: the iPhone app has no Bluetooth link (iOS does not let an app act as a Bluetooth keyboard).
-Screenshots (6.9-inch, 1320 x 2868) are in `screenshots/`; `../scripts/screenshots.sh` makes them again.
+Screenshots (6.9-inch, 1320 x 2868) are in `screenshots/`: the thumb menu, a swipe, pairing an LG TV (accept the
+prompt), the ••• panel, Settings and the tutorial. `../scripts/screenshots.sh` makes them again against mocks on this Mac
+(`DOCS=<dir>` adds the remote at rest, the menu without a pick and the setup list).
 
 Check the text offline:
 

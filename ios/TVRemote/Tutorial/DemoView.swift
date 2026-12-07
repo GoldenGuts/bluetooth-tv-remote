@@ -201,12 +201,11 @@ final class DemoView: UIView {
             trail(c, cx, cy, x, y, a)
             thumb(c, x, y, 1 - 0.12 * seg(t, 300, 420), a)
             ring(c, cx, cy, t, a * (1 - seg(t, 1250, 1450)))
-            if t >= Self.open {
-                let lx = clamp(cx + v.x * 72, 40, w - 40)
-                let ly = clamp(cy + v.y * 72, 24, h - 12)
-                let picked = f >= 1
-                text(label, lx, ly + 5, picked ? 15 : 13,
-                     picked ? accent(a * 220) : FeedbackView.gray(a * 100 * seg(t, Self.open, Self.open + 200)))
+            if t >= Self.open {   // the same pill as on the remote
+                let i = Tuning.menuChoiceNames.firstIndex(of: label)
+                FeedbackView.drawPill(c, label, i.flatMap { Tuning.actionIcon(Tuning.menuChoices[$0]) }, dir: dir,
+                                      from: CGPoint(x: cx, y: cy), picked: f >= 1,
+                                      alpha: a * (f >= 1 ? 1 : 0.8 * seg(t, Self.open, Self.open + 200)), in: bounds)
             }
         case .twist:
             thumb(c, cx, cy, 1 - 0.12 * seg(t, 300, 420), a)

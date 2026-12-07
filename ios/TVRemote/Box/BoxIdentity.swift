@@ -56,6 +56,12 @@ enum BoxIdentity {
         UserDefaults.standard.set(version, forKey: versionKey)
     }
 
+    /// Forgets the box pin: the next Android TV box needs the code again. The phone's own certificate stays.
+    static func forgetPin() {
+        UserDefaults.standard.removeObject(forKey: pinKey)
+        UserDefaults.standard.removeObject(forKey: versionKey)
+    }
+
     static func hash(_ cert: SecCertificate) -> String {
         let der = SecCertificateCopyData(cert) as Data
         return SHA256.hash(data: der).map { String(format: "%02x", $0) }.joined()
