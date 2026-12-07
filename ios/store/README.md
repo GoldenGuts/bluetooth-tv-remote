@@ -81,4 +81,16 @@ camera on the TV, and add the link to the notes.
   ```
 
 - Screenshots must have no alpha channel (`scripts/screenshots.sh` now flattens them).
+- iPhone only: `TARGETED_DEVICE_FAMILY: "1"` must be in the target's settings in `project.yml`. XcodeGen gives
+  app targets "1,2", which overrides the project-level value, and then App Store Connect asks for iPad 13"
+  screenshots (build 2 had this; build 3 is iPhone only).
+- Age rating: `datingAndRelationships` and `sharedLocation` (booleans) are not in `asc age-rating edit`. When they
+  are empty, review submit fails with "unfulfilled compliance requirement" on the app info. Set them with
+  `asc api PATCH /v1/ageRatingDeclarations/<id> --confirm --body '{"data":{"type":"ageRatingDeclarations","id":"<id>","attributes":{"datingAndRelationships":false,"sharedLocation":false}}}'`.
+- Content rights: `asc apps update --id 6844047191 --content-rights DOES_NOT_USE_THIRD_PARTY_CONTENT`.
+- Medical device declaration: `asc web apps medical-device set --app 6844047191 --declared false`.
+- China mainland is off sale: it adds two China-only compliance declarations (no API for them) that block
+  review submit with "unfulfilled compliance requirement", and selling there needs an ICP filing number.
+  Turned off with `asc pricing availability edit --app 6844047191 --territory CHN --available false`.
+- Submitted for review 2026-12-07 (build 3, submission `cf46fffa-ce9c-4358-ae4f-0d0e7bdd815b`).
 - Privacy: Data Not Collected (published with `asc web privacy apply` and `publish`). Age rating: all none (4+).
