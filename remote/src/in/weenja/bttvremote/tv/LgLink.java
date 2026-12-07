@@ -542,6 +542,24 @@ public final class LgLink {
         return path;
     }
 
+    /**
+     * The same, with the host the main link already reaches. The TV names its own address in the path, which can
+     * differ from the one the phone uses (another interface, or a mapped address); the port and the path stay.
+     */
+    static String pointerUrl(String path, boolean secure, String host) {
+        String url = pointerUrl(path, secure);
+        if (host == null || host.isEmpty()) return url;
+        int scheme = url.indexOf("://");
+        if (scheme < 0) return url;
+        int start = scheme + 3;
+        int slash = url.indexOf('/', start);
+        String authority = slash < 0 ? url.substring(start) : url.substring(start, slash);
+        int colon = authority.startsWith("[") ? authority.indexOf("]:") + 1 : authority.lastIndexOf(':');
+        String port = colon > 0 ? authority.substring(colon) : "";
+        String h = host.contains(":") && !host.startsWith("[") ? "[" + host + "]" : host;
+        return url.substring(0, start) + h + port + (slash < 0 ? "" : url.substring(slash));
+    }
+
     // ---- the session ----
 
     private boolean alive(int gen) {
@@ -702,7 +720,7 @@ public final class LgLink {
                 drop(c);
                 return;
             }
-            String url = pointerUrl(path, store.secure());
+            String url = pointerUrl(path, store.secure(), host());
             Thread t = new Thread(() -> openPointer(url, gen, c), "lg-pointer");
             t.setDaemon(true);
             t.start();

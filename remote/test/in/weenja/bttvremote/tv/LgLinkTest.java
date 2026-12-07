@@ -176,6 +176,10 @@ public final class LgLinkTest {
         eq("pointer URL, plain", "ws://192.168.1.20:3000/resources/abc/netinput.pointer.sock",
                 LgLink.pointerUrl("ws://192.168.1.20:3000/resources/abc/netinput.pointer.sock", false));
         eq("pointer URL, already wss", "wss://192.168.1.20:3001/x", LgLink.pointerUrl("wss://192.168.1.20:3001/x", true));
+        eq("pointer URL, the link's host", "wss://10.0.2.2:3001/resources/abc/netinput.pointer.sock",
+                LgLink.pointerUrl("ws://127.0.0.1:3000/resources/abc/netinput.pointer.sock", true, "10.0.2.2"));
+        eq("pointer URL, IPv6 host", "ws://[fe80::1]:3000/p",
+                LgLink.pointerUrl("ws://192.168.1.20:3000/p", false, "fe80::1"));
 
         // MAC addresses from connectionmanager/getinfo (as the mock answers): zeros left out
         Map<String, Object> info = Json.obj(Json.parse("{\"returnValue\":true,\"wiredInfo\":{\"macAddress\":\"aa:bb:cc:dd:ee:ff\"},"
