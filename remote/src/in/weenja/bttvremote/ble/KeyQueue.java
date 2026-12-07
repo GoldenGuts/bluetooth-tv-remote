@@ -1,4 +1,4 @@
-package in.weenja.bttvremote.core;
+package in.weenja.bttvremote.ble;
 
 import android.os.Handler;
 import android.os.SystemClock;

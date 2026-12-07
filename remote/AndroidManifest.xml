@@ -1,21 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="in.weenja.bttvremote"
-    android:versionCode="7"
-    android:versionName="1.2.0">
+    android:versionCode="8"
+    android:versionName="1.3.0">
 
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="36" />
 
-    <!-- Defined by Remote Core (same signing key). Install Remote Core first. -->
-    <uses-permission android:name="in.weenja.bttvremote.permission.CONTROL" />
+    <!-- The Bluetooth link: the phone is a Bluetooth LE keyboard for the TV (ble.LinkService). -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- Only the link's status notification. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The link starts again after a phone restart and after an app update. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Local network only: the Wi-Fi link to an Android TV box (Google TV remote protocol). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The phone's own Wi-Fi address: the box search tries the addresses next to it. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The system uninstall dialog for the old companion app (CoreClient.uninstallOldCore). -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
     <queries>
+        <!-- The old companion app, up to 1.2: only to offer its uninstall (two Bluetooth keyboards confuse the TV). -->
         <package android:name="in.weenja.bttvremote.core" />
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
@@ -79,5 +89,44 @@
             android:screenOrientation="unspecified"
             android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density" />
+
+        <activity
+            android:name=".BluetoothActivity"
+            android:exported="false"
+            android:screenOrientation="unspecified"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density" />
+
+        <!-- The Bluetooth link: one GATT server for the life of the process. Not exported: only this app talks to it. -->
+        <service
+            android:name=".ble.LinkService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <receiver
+            android:name=".ble.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Shortcut keys: bttvremote://key/home, bttvremote://type/text. Its own task: the remote stays behind. -->
+        <activity
+            android:name=".ble.KeyLinkActivity"
+            android:exported="true"
+            android:taskAffinity=""
+            android:showWhenLocked="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="bttvremote" android:host="key" />
+                <data android:scheme="bttvremote" android:host="type" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

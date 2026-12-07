@@ -55,7 +55,7 @@ final class Tuning {
     static final String TARGET = "target";
     /** The IP address of the Android TV box. */
     static final String BOX_HOST = "boxHost";
-    /** 1: the TV itself is an Android TV or Google TV, reached over Wi-Fi: every key goes there, no Remote Core. */
+    /** 1: the TV itself is an Android TV or Google TV, reached over Wi-Fi: every key goes there, no Bluetooth link. */
     static final String TV_WIFI = "tvWifi";
     /** The setup ran to its end (or was skipped): first start then opens the remote, not the setup. */
     static final String SETUP_DONE = "setupDone";

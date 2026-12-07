@@ -58,7 +58,7 @@ final class Help {
         item(c, p, "Drag, then stop", "Repeats the arrow while you hold");
         item(c, p, "Swipe in from the edge", "Back (also the Good Lock back button)");
         item(c, p, "Swipe up from the bottom edge", "The phone's Home (Settings → Bottom swipe)");
-        item(c, p, "Volume keys", "TV volume, a tick per step. Screen off: turn it on in Remote Core");
+        item(c, p, "Volume keys", "TV volume, a tick per step. Screen off (test): ••• → Bluetooth link");
 
         heading(c, p, "Thumb menu: hold still " + String.format(java.util.Locale.US, "%.1f", hold) + " s");
         body(c, p, "A ring fills around your thumb, then a thud. Without lifting:");
@@ -85,9 +85,10 @@ final class Help {
         item(c, p, "Light tick", "Arrow step (up/down sharper, left/right lower)");
 
         heading(c, p, "Screen");
-        item(c, p, "Dot at the top", "Green = connected, red = not connected, gray = core off. "
+        item(c, p, "Dot at the top", "Green = connected, red = not connected, gray = Bluetooth off or not allowed. "
                 + "With the box: its Wi-Fi link, orange = connecting");
         item(c, p, "••• at the top right", "Extras: text, voice, inputs, practice, settings, help");
+        item(c, p, "••• → Bluetooth link", "Pair the TV, pair again when the keys stop working, the link log");
         item(c, p, "Practice", "Gestures without keys, with big labels");
 
         Button close = new Button(c);

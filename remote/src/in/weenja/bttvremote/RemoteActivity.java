@@ -49,7 +49,7 @@ import java.util.Locale;
 
 /**
  * The remote. A black screen that takes gestures anywhere.
- * Keys go to Remote Core (Bluetooth, the TV) or to an Android TV box (Wi-Fi). Input and power always go to the
+ * Keys go to the Bluetooth link (the TV) or to an Android TV box (Wi-Fi). Input and power always go to the
  * TV; volume and mute go where Settings say (VOLUME_TO). The vibration plays only when the key went out, else the error buzz.
  */
 public class RemoteActivity extends Activity implements GestureEngine.Listener, SensorEventListener {
@@ -143,13 +143,12 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         greeted = false;
         core.setTv(prefs.getInt(Tuning.TV_TYPE, Protocol.TV_LG));
         core.onScreen(true);   // before bind: a new connection sends it too
-        // Before the setup, Remote Core stays closed: its permission prompt would come before any explanation.
+        // The link lives in this app and binding asks nothing: without Bluetooth permission it stays off until the
+        // setup's Bluetooth step or the Bluetooth link screen explains and asks.
+        core.bind();
+        core.startCore();
         boolean setupPending = !prefs.getBoolean(Tuning.SETUP_DONE, false) && !prefs.getBoolean("tutorialSeen", false);
-        if (!setupPending && !core.bind() && !tvOverWifi()) {
-            label("Remote Core is not installed");
-            haptics.play(Pattern.ERROR);
-            askToInstallCore();
-        }
+        if (!setupPending) linkNotice();
         Sensor gravity = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY);
         if (gravity != null) sensors.registerListener(this, gravity, SensorManager.SENSOR_DELAY_UI);
         Sensor hinge = sensors.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE);
@@ -319,7 +318,7 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         return prefs.getInt(Tuning.TARGET, 0) == 1 || tvOverWifi();
     }
 
-    /** The TV is an Android TV or Google TV, reached over Wi-Fi (the setup's choice): no Bluetooth, no Remote Core. */
+    /** The TV is an Android TV or Google TV, reached over Wi-Fi (the setup's choice): no Bluetooth link. */
     private boolean tvOverWifi() {
         return Tuning.app(prefs, Tuning.TV_WIFI) == 1;
     }
@@ -650,13 +649,12 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         if (!boxTarget() && lastState == Protocol.STATE_CONNECTED && state != Protocol.STATE_CONNECTED && resumed) {
             haptics.play(Pattern.LOST);
         }
-        // The TV connects a moment after the remote opens (the core advertises only then): say when it is ready
+        // The TV connects a moment after the remote opens (the link advertises only then): say when it is ready
         boolean nowReady = greeted && resumed && !boxTarget() && lastState == Protocol.STATE_WAITING
                 && state == Protocol.STATE_CONNECTED;
         lastState = state;
         if (nowReady) greet();
         if (resumed && !greeted && !boxTarget()) greet();
-        coreLog = data.getString("log", "");
         showStatus();
     }
 
@@ -694,18 +692,24 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
             int state = core.state;
             boolean stale = (core.flags & Protocol.FLAG_STALE) != 0;
             String host = core.data.getString("host");
-            // Without adverts the TV cannot connect: the core stopped after a minute without the TV. A key starts them again.
+            // Without adverts the TV cannot connect: the link stopped after a minute without the TV. A key starts them again.
             boolean idle = state == Protocol.STATE_WAITING && (core.flags & Protocol.FLAG_ADVERTISING) == 0;
+            boolean notPaired = core.pairedName() == null;
+            String off = CoreClient.offReason(this);
+            if (off == null) off = "Bluetooth link is off";
             color = connected ? Color.rgb(40, 200, 80) : state == Protocol.STATE_OFF ? Color.GRAY : Color.rgb(220, 60, 50);
             line = connected ? host + " · connected"
-                    : stale ? "pairing is stale · ••• → Pairing help"
+                    : stale ? "pairing is stale · ••• → Bluetooth link"
+                    : state == Protocol.STATE_OFF ? off + " · ••• → Bluetooth link"
+                    : notPaired ? "TV not paired · ••• → Bluetooth link"
                     : idle ? "not connected · TV not found · a key looks again"
-                    : state == Protocol.STATE_WAITING ? "not connected · waiting for the TV"
-                    : "Remote Core is off · ••• → Remote Core";
-            header = stale ? "Pairing is stale · see Pairing help"
+                    : "not connected · waiting for the TV";
+            header = stale ? "Pairing is stale · see Bluetooth link"
                     : state == Protocol.STATE_CONNECTED ? "Connected to " + host
+                    : state == Protocol.STATE_OFF ? off
+                    : notPaired ? "TV not paired · see Bluetooth link"
                     : idle ? "TV not found · is it on? A key looks again"
-                    : state == Protocol.STATE_WAITING ? "Waiting for the TV" : "Remote Core or Bluetooth is off";
+                    : "Waiting for the TV";
         }
         topBar.setStatus(color, practice ? "practice · no keys sent" : line, targetName());
         panelStatus.setText(header);
@@ -715,8 +719,11 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
     /** Why the Bluetooth link to the TV cannot send keys, or null when it can. */
     private String tvProblem() {
         if ((core.flags & Protocol.FLAG_STALE) != 0) return "pairing is stale · pair the TV again";
-        if (core.state == Protocol.STATE_WAITING) return "no Bluetooth link to the TV";
-        if (core.state != Protocol.STATE_CONNECTED) return "Remote Core is off";
+        if (core.state == Protocol.STATE_WAITING) return core.pairedName() == null ? "TV not paired" : "no Bluetooth link to the TV";
+        if (core.state != Protocol.STATE_CONNECTED) {
+            String off = CoreClient.offReason(this);
+            return off != null ? off : "Bluetooth link is off";
+        }
         return null;
     }
 
@@ -1032,20 +1039,10 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         main.postDelayed(() -> core.send(Protocol.OK, ok -> haptics.play(ok ? Pattern.INPUT : Pattern.ERROR)), at + 500);
     }
 
+    /** The Bluetooth link screen: pairing with the steps for the TV, Pair again, Forget, the state and the log. */
     private void pairingHelp() {
-        new AlertDialog.Builder(this)
-                .setTitle("Pairing help")
-                .setMessage("1. On the TV: Settings → Bluetooth → delete the phone.\n"
-                        + "2. On the phone: Bluetooth → delete the TV.\n"
-                        + "   Delete on BOTH sides, else the phone refuses the new pairing.\n"
-                        + "3. If the TV still shows a link: phone Bluetooth off and on (the watch disconnects for a moment).\n"
-                        + "4. Open Remote Core and keep it open: only then can the TV find the phone.\n"
-                        + "   On the TV: search for Bluetooth devices, choose the phone, accept the number on both.\n"
-                        + "5. In Remote Core: Choose TV, if keys do not work.\n\n"
-                        + "Pairing breaks when Remote Core restarts (update, crash, Bluetooth off/on). "
-                        + "Updates of TV Remote do not break it.")
-                .setPositiveButton("OK", null)
-                .show();
+        startActivity(new Intent(this, BluetoothActivity.class)
+                .putExtra(BluetoothActivity.PAIR_AGAIN, (core.flags & Protocol.FLAG_STALE) != 0));
     }
 
     // ---- ui ----
@@ -1240,43 +1237,44 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
 
         ui.group(null);
         ui.link("Settings", null, this::openSettings);
-        ui.link("Pairing help", null, this::pairingHelp);
-        ui.link("Remote Core", "The Bluetooth link app", core::openCoreApp);
+        ui.link("Bluetooth link", "Pair the TV · link state · connection log", this::pairingHelp);
         ui.link("Support the app", "Free and open source. Sponsor on GitHub", this::openSponsor);
-        ui.link("Connection log", null, () -> new AlertDialog.Builder(this, Cards.DIALOG_THEME)
-                .setTitle("Connection log")
-                .setMessage(coreLog.isEmpty() ? "No log yet" : coreLog)
-                .setPositiveButton("Close", null)
-                .show());
 
         ScrollView scroll = ui.scroll();
         scroll.setOnApplyWindowInsetsListener(null);   // the remote hides the system bars
         return scroll;
     }
 
-    private String coreLog = "";
     private TargetChoice targetSwitch;
     private android.widget.Switch touchpadSwitch;
 
-    private boolean coreDialogShown;
+    private AlertDialog linkDialog;
 
-    /** Without Remote Core nothing reaches the TV: say so once, with a way to get it. */
-    private void askToInstallCore() {
-        if (coreDialogShown) return;
-        coreDialogShown = true;
-        new AlertDialog.Builder(this, Cards.DIALOG_THEME)
-                .setTitle("Install Remote Core")
-                .setMessage("This app needs its free companion app, Bluetooth TV Remote Core. "
-                        + "It keeps the Bluetooth link to your TV, so updates of the remote never break your pairing.")
-                .setPositiveButton("Install", (d, w) -> {
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW,
-                                android.net.Uri.parse("market://details?id=" + Protocol.CORE_PACKAGE)));
-                    } catch (RuntimeException e) {
-                        startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
-                                "https://play.google.com/store/apps/details?id=" + Protocol.CORE_PACKAGE)));
-                    }
-                })
+    /**
+     * Once each: the old companion app is still installed (two Bluetooth keyboards on one phone confuse the TV),
+     * or the Bluetooth TV is not paired with this app yet (after the update to 1.3 it must pair once more).
+     */
+    private void linkNotice() {
+        if (linkDialog != null && linkDialog.isShowing()) return;
+        if (CoreClient.oldCoreInstalled(this) && CoreClient.oldCoreNoticeDue(this)) {
+            linkDialog = new AlertDialog.Builder(this, Cards.DIALOG_THEME)
+                    .setTitle(CoreClient.OLD_CORE_TITLE)
+                    .setMessage(CoreClient.OLD_CORE_TEXT)
+                    .setPositiveButton("Uninstall", (d, w) -> CoreClient.uninstallOldCore(this))
+                    .setNegativeButton("Later", null)
+                    .show();
+            return;
+        }
+        if (tvOverWifi() || core.pairedName() != null || !CoreClient.pairNoticeDue(this)) return;
+        boolean moved = CoreClient.movedFromCore(this);
+        linkDialog = new AlertDialog.Builder(this, Cards.DIALOG_THEME)
+                .setTitle(moved ? "Pair the TV once more" : "Pair the TV")
+                .setMessage(moved
+                        ? "The Bluetooth link is now part of this app, so the TV must pair with it once. "
+                                + "It takes a minute. If the TV still lists this phone, remove it there first."
+                        : "Pair the TV with this phone once: then the keys go to the TV over Bluetooth.")
+                .setPositiveButton("Pair now", (d, w) -> startActivity(new Intent(this, BluetoothActivity.class)
+                        .putExtra(BluetoothActivity.PAIR_AGAIN, moved)))
                 .setNegativeButton("Later", null)
                 .show();
     }

@@ -41,7 +41,7 @@ import java.util.List;
 
 /**
  * Lessons for the one-thumb map, one gesture at a time, then free practice.
- * It never talks to Remote Core: nothing is sent. Touch and gyroscope feed the engine like RemoteActivity.
+ * It never talks to the Bluetooth link: nothing is sent. Touch and gyroscope feed the engine like RemoteActivity.
  */
 public class TutorialActivity extends Activity implements GestureEngine.Listener, SensorEventListener {
 
