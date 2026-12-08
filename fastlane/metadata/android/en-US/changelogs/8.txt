@@ -1,6 +1,7 @@
-• One app: Remote Core is no longer needed. If it is still installed, the app asks you to uninstall it; then pair the TV once more.
+• One app: Remote Core is no longer needed. Uninstall it, then pair the TV once more.
 • LG TVs over Wi-Fi: no new pairing after updates, and the phone can turn the TV on.
 • Power button at the top: tap = on, hold = off.
 • TV ↔ box switch at the top shows where your keys go.
 • Clearer hold menu: large labels with icons.
 • The app remembers your paired TV and box, with Pair again and Forget.
+• Dual-boot box (Android TV + CoreELEC): the remote follows the system that runs.
