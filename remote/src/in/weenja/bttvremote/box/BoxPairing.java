@@ -267,12 +267,9 @@ public final class BoxPairing {
         callbacks.execute(() -> listener.done(ok, message));
     }
 
+    /** On another thread: cancel() runs on Android's main thread, and closing a TLS socket writes. */
     private void close() {
         SSLSocket s = socket;
-        if (s == null) return;
-        try {
-            s.close();
-        } catch (IOException ignored) {
-        }
+        if (s != null) BoxLink.closeLater(s);
     }
 }

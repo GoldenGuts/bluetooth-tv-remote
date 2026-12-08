@@ -856,13 +856,25 @@ public final class BoxLink {
         lock.notifyAll();
     }
 
+    /**
+     * Not on the caller's thread: stop() and send() run on Android's main thread, and closing a TLS socket writes
+     * (close_notify), which Android refuses there (NetworkOnMainThreadException, a crash in onPause).
+     */
     private void closeSocket() {
-        if (socket == null) return;
-        try {
-            socket.close();
-        } catch (IOException ignored) {
-        }
+        Socket s = socket;
         socket = null;
+        if (s != null) closeLater(s);
+    }
+
+    static void closeLater(Socket s) {
+        Thread t = new Thread(() -> {
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+        }, "box-close");
+        t.setDaemon(true);
+        t.start();
     }
 
     private void report(int state, String detail) {
