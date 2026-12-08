@@ -1,0 +1,15 @@
+Hello, and thank you for the review. Here is the information you asked for.
+
+1. Screen recording: attached. It was recorded on a physical iPhone. It starts at the app launch and shows the normal flow: the first-launch tutorial, the setup that finds the TV or box on the Wi-Fi, the pairing, the remote surface (swipe for arrows, tap for OK, hold for the menu), the power button and the TV/box switch, and ••• → Practice mode. The app has no accounts, no user-generated content and no paid content.
+
+2. Purpose and audience: Eyes-Free TV Remote turns the whole iPhone screen into a TV remote that you use without looking at it. You swipe anywhere for the arrow keys, tap for OK and hold for a menu, and each action gives a haptic tick. It is for people who want to keep their eyes on the TV: people who watch in the dark, people with low vision, and anyone who finds the small buttons of a TV remote app hard to hit. It solves the problem that phone remote apps need you to look down at small buttons.
+
+3. Setup and main features: no login and no sample files are needed. On the first launch, a short tutorial shows the gestures. The setup then finds an LG webOS TV, an Android TV / Google TV box, or a Kodi box on the same Wi-Fi network (or you type its address). LG TV: the TV shows a prompt to allow the phone. Android TV: the TV shows a code to type in the app. Kodi: no pairing. After that, the full screen is the remote. Without a TV or box, ••• → Practice mode lets you try every gesture and shows its name, without sending anything.
+
+4. External services: none. The app talks only to the TV or box on the user's own local network: LG webOS (SSAP over WebSocket), the Android TV remote protocol, and Kodi JSON-RPC. It uses no servers, no accounts, no analytics, no ads, no AI services and no payment processor. Speech recognition for the optional Voice button uses Apple's Speech framework (on the iPhone when it can).
+
+5. Regional differences: none. The app works the same in all regions. It is not offered in China mainland.
+
+6. Regulated industry or third-party material: not applicable. The app shows no third-party content. It only sends remote-control keys to the user's own TV or box.
+
+7. In-App Purchase: none. The app is free, with no purchases.
