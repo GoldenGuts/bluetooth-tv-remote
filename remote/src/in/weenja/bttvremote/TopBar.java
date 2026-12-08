@@ -4,6 +4,7 @@ import android.animation.ArgbEvaluator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.os.SystemClock;
@@ -13,6 +14,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -88,6 +90,14 @@ final class TopBar extends FrameLayout {
         status.setText("starting…");
         hint = line(context, Color.rgb(230, 230, 235));
         hint.setAlpha(0f);
+
+        // The remote hides the system bars and draws under the camera hole: keep the bar below it (and beside it
+        // in landscape).
+        setOnApplyWindowInsetsListener((v, insets) -> {
+            Insets cut = insets.getInsets(WindowInsets.Type.displayCutout());
+            v.setPadding(cut.left, cut.top, cut.right, 0);
+            return insets;
+        });
     }
 
     private TextView line(Context context, int color) {

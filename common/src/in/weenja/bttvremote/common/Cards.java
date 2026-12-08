@@ -48,7 +48,7 @@ public final class Cards {
         scroll.setClipToPadding(true);   // cards stop at the status bar instead of sliding under it
         scroll.addView(page);
         scroll.setOnApplyWindowInsetsListener((v, insets) -> {
-            Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+            Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return insets;
         });

@@ -1396,7 +1396,12 @@ public class RemoteActivity extends Activity implements GestureEngine.Listener, 
         ui.link("Support the app", "Free and open source. Sponsor on GitHub", this::openSponsor);
 
         ScrollView scroll = ui.scroll();
-        scroll.setOnApplyWindowInsetsListener(null);   // the remote hides the system bars
+        // The remote hides the system bars: pad only for the camera hole.
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets cut = insets.getInsets(WindowInsets.Type.displayCutout());
+            v.setPadding(cut.left, cut.top, cut.right, cut.bottom);
+            return insets;
+        });
         return scroll;
     }
 
